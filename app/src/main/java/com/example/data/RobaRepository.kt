@@ -205,7 +205,14 @@ class RobaRepository(
                 "onboardingComplete" to profile.onboardingComplete,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (isNew) {
+            val docExists = try {
+                ref.get().await().exists()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                !isNew
+            }
+            if (!docExists) {
                 baseFields["userId"] = uid
                 baseFields["createdAt"] = FieldValue.serverTimestamp()
                 ref.set(baseFields).await()

@@ -5,9 +5,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -24,6 +29,7 @@ import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -31,13 +37,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -49,6 +58,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,11 +68,11 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.RobaAiService
 import com.example.core.ThemePreferences
-import com.example.core.authStateFlow
 import com.example.core.configureAppCheck
 import com.example.core.signOutUser
 import com.example.data.RobaRepository
 import com.example.data.UiState
+import com.google.firebase.auth.FirebaseAuth
 import com.example.ui.RobaViewModel
 import com.example.ui.screens.AiCoachScreen
 import com.example.ui.screens.AuthScreen
@@ -114,12 +125,19 @@ private fun RobaAppRoot(
     onToggleDarkTheme: (Boolean) -> Unit,
     onToggleAffordableMode: (Boolean) -> Unit
 ) {
-    val auth = Firebase.auth
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val auth = remember { Firebase.auth }
+    var currentUser by remember(auth) { mutableStateOf(auth.currentUser) }
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            currentUser = firebaseAuth.currentUser
+        }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
     val user = currentUser
 
     if (user == null) {
-        AuthScreen(onAuthSuccess = { /* AuthStateListener drives navigation */ })
+        AuthScreen(onAuthSuccess = { currentUser = auth.currentUser })
     } else {
         key(user.uid) {
             AuthenticatedRobaApp(
@@ -215,10 +233,77 @@ private fun AuthenticatedRobaApp(
     )
     val secondaryRoutes = setOf("discovery", "groceries", "progress", "recovery", "community", "settings")
 
+    val isSavingProfile by vm.isSavingProfile.collectAsStateWithLifecycle()
+    val profileSaveError by vm.profileSaveError.collectAsStateWithLifecycle()
+    var bypassProfileError by remember { mutableStateOf(false) }
+
     val loadedProfile = (profileState as? UiState.Success)?.data
     if (profileState is UiState.Loading) {
-        Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator()
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = "Syncing your RobaFitness profile...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+                TextButton(onClick = { signOutUser(credentialManager, scope) }) {
+                    Text("Sign out")
+                }
+            }
+        }
+        return
+    }
+
+    if (profileState is UiState.Error && !bypassProfileError && !editingProfile) {
+        val errMsg = (profileState as UiState.Error).message
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Could not load your profile",
+                    style = MaterialTheme.typography.headlineSmall,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = errMsg,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Button(
+                    onClick = vm::retryProfileLoad,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Retry")
+                }
+                OutlinedButton(
+                    onClick = { bypassProfileError = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Continue to App")
+                }
+                TextButton(onClick = { signOutUser(credentialManager, scope) }) {
+                    Text("Sign out")
+                }
+            }
         }
         return
     }
@@ -228,10 +313,14 @@ private fun AuthenticatedRobaApp(
             existingProfile = loadedProfile,
             defaultName = userDisplayName,
             isEditing = editingProfile,
+            isSaving = isSavingProfile,
+            errorMessage = profileSaveError,
+            onDismissError = vm::clearProfileSaveError,
             onSave = { prof, isNew ->
                 vm.saveProfile(prof, isNew) { editingProfile = false }
             },
-            onCancel = if (editingProfile) ({ editingProfile = false }) else null
+            onCancel = if (editingProfile) ({ editingProfile = false }) else null,
+            onSignOut = { signOutUser(credentialManager, scope) }
         )
         return
     }

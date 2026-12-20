@@ -30,6 +30,7 @@ import com.example.data.UserProfile
 import com.example.data.WorkoutSession
 import com.example.data.WorkoutTemplate
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -83,8 +85,25 @@ class RobaViewModel(
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeout), UiState.Loading)
 
+    private val _profileRetryTrigger = MutableStateFlow(0)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     val profileState: StateFlow<UiState<UserProfile?>> =
-        safeFlow(repository.observeProfile(currentUserId), "profile")
+        _profileRetryTrigger.flatMapLatest {
+            repository.observeProfile(currentUserId)
+                .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
+                .catch { error ->
+                    val unwrapped = unwrapFirestoreError(error)
+                    if (unwrapped == null && error is CancellationException) throw error
+                    val root = unwrapped ?: error
+                    Log.w("RobaVM", "Error observing profile", root)
+                    emit(UiState.Error(root.message ?: "Failed to load profile"))
+                }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeout), UiState.Loading)
+
+    fun retryProfileLoad() {
+        _profileRetryTrigger.value += 1
+    }
 
     val workoutsState: StateFlow<UiState<List<WorkoutSession>>> =
         safeFlow(repository.observeWorkouts(currentUserId), "workouts")
@@ -348,7 +367,20 @@ class RobaViewModel(
     }
 
     // --- Profile & Onboarding ---
+    private val _isSavingProfile = MutableStateFlow(false)
+    val isSavingProfile: StateFlow<Boolean> = _isSavingProfile.asStateFlow()
+
+    private val _profileSaveError = MutableStateFlow<String?>(null)
+    val profileSaveError: StateFlow<String?> = _profileSaveError.asStateFlow()
+
+    fun clearProfileSaveError() {
+        _profileSaveError.value = null
+    }
+
     fun saveProfile(profile: UserProfile, isNew: Boolean, onDone: () -> Unit = {}) {
+        if (_isSavingProfile.value) return
+        _isSavingProfile.value = true
+        _profileSaveError.value = null
         viewModelScope.launch {
             val targets = FitnessCalculator.calculateTargets(
                 age = profile.age.toInt(),
@@ -369,11 +401,15 @@ class RobaViewModel(
             )
             repository.saveProfile(updated, isNew)
                 .onSuccess {
+                    _isSavingProfile.value = false
                     showToast("Profile & daily targets saved!")
                     onDone()
                 }
                 .onFailure {
-                    showToast("Failed to save profile: ${it.localizedMessage}")
+                    _isSavingProfile.value = false
+                    val msg = it.localizedMessage ?: "Failed to save profile. Please try again."
+                    _profileSaveError.value = msg
+                    showToast(msg)
                 }
         }
     }

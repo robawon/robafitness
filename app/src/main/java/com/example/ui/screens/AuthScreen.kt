@@ -72,6 +72,7 @@ import com.example.R
 import com.example.core.attemptAutoSignIn
 import com.example.core.onGoogleSignInClicked
 import com.example.ui.theme.ElectricGreen
+import kotlinx.coroutines.Job
 
 private enum class AuthMode {
     LOGIN,
@@ -89,6 +90,7 @@ fun AuthScreen(
     var authMode by remember { mutableStateOf(AuthMode.LOGIN) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var autoSignInJob by remember { mutableStateOf<Job?>(null) }
 
     // Pressing back on Sign Up returns smoothly to Log In
     BackHandler(enabled = authMode == AuthMode.SIGN_UP) {
@@ -97,7 +99,7 @@ fun AuthScreen(
     }
 
     LaunchedEffect(Unit) {
-        attemptAutoSignIn(
+        autoSignInJob = attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
             scope = scope,
@@ -266,6 +268,8 @@ fun AuthScreen(
                     // Primary Google Auth CTA (Provisioned Provider)
                     Button(
                         onClick = {
+                            autoSignInJob?.cancel()
+                            autoSignInJob = null
                             errorMsg = null
                             isLoading = true
                             onGoogleSignInClicked(
@@ -280,8 +284,9 @@ fun AuthScreen(
                                     isLoading = false
                                     errorMsg = msg
                                 },
-                                onAuthCancelled = {
+                                onAuthCancelled = { msg ->
                                     isLoading = false
+                                    errorMsg = msg
                                 }
                             )
                         },

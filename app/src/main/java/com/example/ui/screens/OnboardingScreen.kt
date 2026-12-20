@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -12,26 +13,32 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -49,10 +56,18 @@ fun OnboardingScreen(
     existingProfile: UserProfile?,
     defaultName: String,
     isEditing: Boolean,
+    isSaving: Boolean = false,
+    errorMessage: String? = null,
+    onDismissError: () -> Unit = {},
     onSave: (UserProfile, Boolean) -> Unit,
-    onCancel: (() -> Unit)? = null
+    onCancel: (() -> Unit)? = null,
+    onSignOut: (() -> Unit)? = null
 ) {
     var step by remember { mutableIntStateOf(0) }
+
+    BackHandler(enabled = step > 0 || (isEditing && onCancel != null)) {
+        if (step > 0) step-- else onCancel?.invoke()
+    }
 
     var fullName by remember { mutableStateOf(existingProfile?.fullName?.ifBlank { defaultName } ?: defaultName) }
     var ageText by remember { mutableStateOf((existingProfile?.age ?: 25L).toString()) }
@@ -91,11 +106,23 @@ fun OnboardingScreen(
             .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        Text(
-            text = if (isEditing) "Update Your Profile" else "Personalize RobaFitness",
-            style = MaterialTheme.typography.headlineLarge,
-            color = MaterialTheme.colorScheme.onBackground
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (isEditing) "Update Your Profile" else "Personalize RobaFitness",
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f)
+            )
+            if (!isEditing && onSignOut != null) {
+                TextButton(onClick = onSignOut) {
+                    Text("Sign out")
+                }
+            }
+        }
         Text(
             text = "Step ${step + 1} of 3 • Tailor workouts, calories & local foods",
             style = MaterialTheme.typography.bodySmall,
@@ -285,16 +312,50 @@ fun OnboardingScreen(
             Spacer(Modifier.height(12.dp))
         }
 
+        if (errorMessage != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onDismissError) {
+                        Text("Dismiss")
+                    }
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             if (step > 0) {
-                OutlinedButton(onClick = { step-- }, modifier = Modifier.weight(1f).height(50.dp)) {
+                OutlinedButton(
+                    onClick = { step-- },
+                    enabled = !isSaving,
+                    modifier = Modifier.weight(1f).height(50.dp)
+                ) {
                     Text("Back")
                 }
             } else if (onCancel != null) {
-                OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f).height(50.dp)) {
+                OutlinedButton(
+                    onClick = onCancel,
+                    enabled = !isSaving,
+                    modifier = Modifier.weight(1f).height(50.dp)
+                ) {
                     Text("Cancel")
                 }
             } else {
@@ -330,9 +391,18 @@ fun OnboardingScreen(
                         onSave(profile, existingProfile == null)
                     }
                 },
+                enabled = !isSaving,
                 modifier = Modifier.weight(1f).height(50.dp).testTag("onboarding_next_button")
             ) {
-                Text(if (step < 2) "Next" else "Save Plan")
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text(if (step < 2) "Next" else "Save Plan")
+                }
             }
         }
     }
