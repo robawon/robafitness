@@ -1,0 +1,472 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Security Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptNumber(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isOptInt(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.goal is string && data.goal.size() >= 1 && data.goal.size() <= 60 &&
+        data.calorieTarget is int && data.calorieTarget >= 800 && data.calorieTarget <= 10000 &&
+        data.proteinTargetG is int && data.proteinTargetG >= 20 && data.proteinTargetG <= 600 &&
+        data.carbsTargetG is int && data.carbsTargetG >= 0 && data.carbsTargetG <= 1200 &&
+        data.fatTargetG is int && data.fatTargetG >= 10 && data.fatTargetG <= 400 &&
+        data.waterTargetMl is int && data.waterTargetMl >= 500 && data.waterTargetMl <= 10000 &&
+        data.onboardingComplete is bool &&
+        isOptInt(data, 'age', 10, 120) &&
+        isOptString(data, 'gender', 40) &&
+        isOptNumber(data, 'heightCm', 50, 260) &&
+        isOptNumber(data, 'currentWeightKg', 20, 350) &&
+        isOptNumber(data, 'targetWeightKg', 20, 350) &&
+        isOptString(data, 'experience', 40) &&
+        isOptString(data, 'workoutLocation', 40) &&
+        isOptString(data, 'equipment', 250) &&
+        isOptInt(data, 'daysPerWeek', 1, 7) &&
+        isOptInt(data, 'workoutDurationMin', 10, 240) &&
+        isOptString(data, 'dietaryPreferences', 200) &&
+        isOptString(data, 'allergies', 200) &&
+        isOptString(data, 'foodBudget', 60) &&
+        isOptString(data, 'country', 80) &&
+        isOptString(data, 'city', 80) &&
+        isOptString(data, 'activityLevel', 60) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWorkoutSession(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.focusArea is string && data.focusArea.size() >= 1 && data.focusArea.size() <= 80 &&
+        data.status in ['PLANNED', 'ACTIVE', 'COMPLETED'] &&
+        data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 600 &&
+        data.totalSets is int && data.totalSets >= 0 && data.totalSets <= 200 &&
+        data.totalReps is int && data.totalReps >= 0 && data.totalReps <= 5000 &&
+        data.totalVolumeKg is number && data.totalVolumeKg >= 0 && data.totalVolumeKg <= 200000 &&
+        data.estimatedCalories is int && data.estimatedCalories >= 0 && data.estimatedCalories <= 10000 &&
+        isOptInt(data, 'energyLevel', 1, 5) &&
+        isOptString(data, 'notes', 1000) &&
+        data.dateKey is string && data.dateKey.size() == 10 &&
+        (!('exerciseSummaries' in data) || (data.exerciseSummaries is list && data.exerciseSummaries.size() <= 30 && (data.exerciseSummaries.size() == 0 || data.exerciseSummaries[0] is string))) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPersonalRecord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.exerciseName is string && data.exerciseName.size() >= 1 && data.exerciseName.size() <= 100 &&
+        data.maxWeightKg is number && data.maxWeightKg >= 0 && data.maxWeightKg <= 1000 &&
+        data.reps is int && data.reps >= 1 && data.reps <= 500 &&
+        data.dateKey is string && data.dateKey.size() == 10 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFoodLog(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 150 &&
+        data.mealType in ['BREAKFAST', 'LUNCH', 'DINNER', 'SNACK'] &&
+        data.servingSize is string && data.servingSize.size() >= 1 && data.servingSize.size() <= 80 &&
+        data.calories is int && data.calories >= 0 && data.calories <= 10000 &&
+        data.proteinG is number && data.proteinG >= 0 && data.proteinG <= 500 &&
+        data.carbsG is number && data.carbsG >= 0 && data.carbsG <= 1000 &&
+        data.fatG is number && data.fatG >= 0 && data.fatG <= 500 &&
+        isOptNumber(data, 'fiberG', 0, 200) &&
+        data.source in ['VERIFIED_LOCAL', 'MANUAL', 'AI_ESTIMATE'] &&
+        data.dateKey is string && data.dateKey.size() == 10 &&
+        isOptString(data, 'notes', 500) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidHydrationLog(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.amountMl is int && data.amountMl >= 50 && data.amountMl <= 5000 &&
+        data.dateKey is string && data.dateKey.size() == 10 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMealPlan(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.dateKey is string && data.dateKey.size() == 10 &&
+        data.totalCalories is int && data.totalCalories >= 0 && data.totalCalories <= 15000 &&
+        data.totalProteinG is int && data.totalProteinG >= 0 && data.totalProteinG <= 800 &&
+        data.totalCarbsG is int && data.totalCarbsG >= 0 && data.totalCarbsG <= 1500 &&
+        data.totalFatG is int && data.totalFatG >= 0 && data.totalFatG <= 600 &&
+        isOptString(data, 'budgetLabel', 80) &&
+        data.meals is list && data.meals.size() <= 12 && (data.meals.size() == 0 || data.meals[0] is string) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGroceryItem(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.category in ['GRAINS', 'PROTEIN', 'PRODUCE', 'DAIRY', 'LEGUMES', 'PANTRY'] &&
+        data.quantityLabel is string && data.quantityLabel.size() >= 1 && data.quantityLabel.size() <= 60 &&
+        data.estimatedPriceEtb is number && data.estimatedPriceEtb >= 0 && data.estimatedPriceEtb <= 50000 &&
+        data.purchased is bool &&
+        isOptString(data, 'localSourceHint', 150) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBodyMeasurement(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.weightKg is number && data.weightKg >= 20 && data.weightKg <= 350 &&
+        isOptNumber(data, 'waistCm', 0, 250) &&
+        isOptNumber(data, 'chestCm', 0, 250) &&
+        isOptNumber(data, 'armCm', 0, 120) &&
+        isOptNumber(data, 'thighCm', 0, 150) &&
+        data.dateKey is string && data.dateKey.size() == 10 &&
+        isOptString(data, 'note', 500) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRecoveryLog(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.sleepHours is number && data.sleepHours >= 0 && data.sleepHours <= 24 &&
+        data.sleepQuality is int && data.sleepQuality >= 1 && data.sleepQuality <= 5 &&
+        data.sorenessLevel is int && data.sorenessLevel >= 1 && data.sorenessLevel <= 5 &&
+        data.fatigueLevel is int && data.fatigueLevel >= 1 && data.fatigueLevel <= 5 &&
+        isOptString(data, 'note', 500) &&
+        data.dateKey is string && data.dateKey.size() == 10 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAiMessage(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.role in ['USER', 'COACH'] &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 8000 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCustomLocalFood(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.servingSize is string && data.servingSize.size() >= 1 && data.servingSize.size() <= 80 &&
+        data.calories is int && data.calories >= 0 && data.calories <= 5000 &&
+        data.proteinG is number && data.proteinG >= 0 && data.proteinG <= 300 &&
+        data.carbsG is number && data.carbsG >= 0 && data.carbsG <= 500 &&
+        data.fatG is number && data.fatG >= 0 && data.fatG <= 300 &&
+        data.estimatedPriceEtb is number && data.estimatedPriceEtb >= 0 && data.estimatedPriceEtb <= 50000 &&
+        data.country is string && data.country.size() >= 1 && data.country.size() <= 80 &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 80 &&
+        isOptString(data, 'benefits', 400) &&
+        isOptString(data, 'prepMethod', 400) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidReminderSetting(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.type in ['WORKOUT', 'MEAL', 'WATER', 'SLEEP', 'PROGRESS'] &&
+        data.timeLabel is string && data.timeLabel.size() >= 1 && data.timeLabel.size() <= 20 &&
+        data.enabled is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChallengeProgress(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.challengeTitle is string && data.challengeTitle.size() >= 1 && data.challengeTitle.size() <= 120 &&
+        data.targetDays is int && data.targetDays >= 1 && data.targetDays <= 365 &&
+        data.completedDays is int && data.completedDays >= 0 && data.completedDays <= 365 &&
+        data.joined is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCommunityChallenge(data) {
+      return data.creatorId is string && data.creatorId == request.auth.uid &&
+        data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80 &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 120 &&
+        data.description is string && data.description.size() >= 3 && data.description.size() <= 500 &&
+        data.category in ['STRENGTH', 'CONSISTENCY', 'NUTRITION', 'HYDRATION'] &&
+        data.targetDays is int && data.targetDays >= 1 && data.targetDays <= 365 &&
+        data.visibility == 'PUBLIC' &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCommunityPost(data) {
+      return data.creatorId is string && data.creatorId == request.auth.uid &&
+        data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80 &&
+        data.message is string && data.message.size() >= 2 && data.message.size() <= 500 &&
+        data.achievementTag is string && data.achievementTag.size() >= 1 && data.achievementTag.size() <= 60 &&
+        data.visibility == 'PUBLIC' &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // --- User-Scoped Private Collections ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && isOwner(userId) &&
+        incoming().keys().hasAll(['userId', 'fullName', 'goal', 'calorieTarget', 'proteinTargetG', 'carbsTargetG', 'fatTargetG', 'waterTargetMl', 'onboardingComplete', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'fullName', 'age', 'gender', 'heightCm', 'currentWeightKg', 'targetWeightKg', 'experience', 'goal', 'workoutLocation', 'equipment', 'daysPerWeek', 'workoutDurationMin', 'dietaryPreferences', 'allergies', 'foodBudget', 'country', 'city', 'activityLevel', 'calorieTarget', 'proteinTargetG', 'carbsTargetG', 'fatTargetG', 'waterTargetMl', 'onboardingComplete', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming(), userId);
+      allow update: if isValidId(userId) && isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'age', 'gender', 'heightCm', 'currentWeightKg', 'targetWeightKg', 'experience', 'goal', 'workoutLocation', 'equipment', 'daysPerWeek', 'workoutDurationMin', 'dietaryPreferences', 'allergies', 'foodBudget', 'country', 'city', 'activityLevel', 'calorieTarget', 'proteinTargetG', 'carbsTargetG', 'fatTargetG', 'waterTargetMl', 'onboardingComplete', 'updatedAt']);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /workouts/{workoutId} {
+        allow get: if isValidId(workoutId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(workoutId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'title', 'focusArea', 'status', 'durationMinutes', 'totalSets', 'totalReps', 'totalVolumeKg', 'estimatedCalories', 'dateKey', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'focusArea', 'status', 'durationMinutes', 'totalSets', 'totalReps', 'totalVolumeKg', 'estimatedCalories', 'energyLevel', 'notes', 'exerciseSummaries', 'dateKey', 'createdAt', 'updatedAt']) &&
+          isValidWorkoutSession(incoming(), userId);
+        allow update: if isValidId(workoutId) && isOwner(userId) &&
+          isValidWorkoutSession(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          existing().status != 'COMPLETED' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'focusArea', 'status', 'durationMinutes', 'totalSets', 'totalReps', 'totalVolumeKg', 'estimatedCalories', 'energyLevel', 'notes', 'exerciseSummaries', 'dateKey', 'updatedAt']);
+        allow delete: if isValidId(workoutId) && isOwner(userId);
+      }
+
+      match /personal_records/{prId} {
+        allow get: if isValidId(prId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(prId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'exerciseName', 'maxWeightKg', 'reps', 'dateKey', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'exerciseName', 'maxWeightKg', 'reps', 'dateKey', 'createdAt', 'updatedAt']) &&
+          isValidPersonalRecord(incoming(), userId);
+        allow update: if isValidId(prId) && isOwner(userId) &&
+          isValidPersonalRecord(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['maxWeightKg', 'reps', 'dateKey', 'updatedAt']);
+        allow delete: if isValidId(prId) && isOwner(userId);
+      }
+
+      match /food_logs/{logId} {
+        allow get: if isValidId(logId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(logId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'name', 'mealType', 'servingSize', 'calories', 'proteinG', 'carbsG', 'fatG', 'source', 'dateKey', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'name', 'mealType', 'servingSize', 'calories', 'proteinG', 'carbsG', 'fatG', 'fiberG', 'source', 'dateKey', 'notes', 'createdAt', 'updatedAt']) &&
+          isValidFoodLog(incoming(), userId);
+        allow update: if isValidId(logId) && isOwner(userId) &&
+          isValidFoodLog(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'mealType', 'servingSize', 'calories', 'proteinG', 'carbsG', 'fatG', 'fiberG', 'notes', 'updatedAt']);
+        allow delete: if isValidId(logId) && isOwner(userId);
+      }
+
+      match /hydration_logs/{logId} {
+        allow get: if isValidId(logId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(logId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'amountMl', 'dateKey', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'amountMl', 'dateKey', 'createdAt', 'updatedAt']) &&
+          isValidHydrationLog(incoming(), userId);
+        allow update: if false;
+        allow delete: if isValidId(logId) && isOwner(userId);
+      }
+
+      match /meal_plans/{planId} {
+        allow get: if isValidId(planId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(planId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'title', 'dateKey', 'totalCalories', 'totalProteinG', 'totalCarbsG', 'totalFatG', 'meals', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'dateKey', 'totalCalories', 'totalProteinG', 'totalCarbsG', 'totalFatG', 'budgetLabel', 'meals', 'createdAt', 'updatedAt']) &&
+          isValidMealPlan(incoming(), userId);
+        allow update: if isValidId(planId) && isOwner(userId) &&
+          isValidMealPlan(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'totalCalories', 'totalProteinG', 'totalCarbsG', 'totalFatG', 'budgetLabel', 'meals', 'updatedAt']);
+        allow delete: if isValidId(planId) && isOwner(userId);
+      }
+
+      match /grocery_items/{itemId} {
+        allow get: if isValidId(itemId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(itemId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'name', 'category', 'quantityLabel', 'estimatedPriceEtb', 'purchased', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'name', 'category', 'quantityLabel', 'estimatedPriceEtb', 'purchased', 'localSourceHint', 'createdAt', 'updatedAt']) &&
+          isValidGroceryItem(incoming(), userId);
+        allow update: if isValidId(itemId) && isOwner(userId) &&
+          isValidGroceryItem(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'quantityLabel', 'estimatedPriceEtb', 'purchased', 'localSourceHint', 'updatedAt']);
+        allow delete: if isValidId(itemId) && isOwner(userId);
+      }
+
+      match /measurements/{measurementId} {
+        allow get: if isValidId(measurementId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(measurementId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'weightKg', 'dateKey', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'weightKg', 'waistCm', 'chestCm', 'armCm', 'thighCm', 'dateKey', 'note', 'createdAt', 'updatedAt']) &&
+          isValidBodyMeasurement(incoming(), userId);
+        allow update: if isValidId(measurementId) && isOwner(userId) &&
+          isValidBodyMeasurement(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['weightKg', 'waistCm', 'chestCm', 'armCm', 'thighCm', 'note', 'updatedAt']);
+        allow delete: if isValidId(measurementId) && isOwner(userId);
+      }
+
+      match /recovery_logs/{logId} {
+        allow get: if isValidId(logId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(logId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'sleepHours', 'sleepQuality', 'sorenessLevel', 'fatigueLevel', 'dateKey', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'sleepHours', 'sleepQuality', 'sorenessLevel', 'fatigueLevel', 'note', 'dateKey', 'createdAt', 'updatedAt']) &&
+          isValidRecoveryLog(incoming(), userId);
+        allow update: if isValidId(logId) && isOwner(userId) &&
+          isValidRecoveryLog(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['sleepHours', 'sleepQuality', 'sorenessLevel', 'fatigueLevel', 'note', 'updatedAt']);
+        allow delete: if isValidId(logId) && isOwner(userId);
+      }
+
+      match /ai_messages/{messageId} {
+        allow get: if isValidId(messageId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(messageId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'role', 'content', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'role', 'content', 'createdAt', 'updatedAt']) &&
+          isValidAiMessage(incoming(), userId);
+        allow update: if false;
+        allow delete: if isValidId(messageId) && isOwner(userId);
+      }
+
+      match /custom_foods/{foodId} {
+        allow get: if isValidId(foodId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(foodId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'name', 'category', 'servingSize', 'calories', 'proteinG', 'carbsG', 'fatG', 'estimatedPriceEtb', 'country', 'city', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'name', 'category', 'servingSize', 'calories', 'proteinG', 'carbsG', 'fatG', 'estimatedPriceEtb', 'country', 'city', 'benefits', 'prepMethod', 'createdAt', 'updatedAt']) &&
+          isValidCustomLocalFood(incoming(), userId);
+        allow update: if isValidId(foodId) && isOwner(userId) &&
+          isValidCustomLocalFood(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'servingSize', 'calories', 'proteinG', 'carbsG', 'fatG', 'estimatedPriceEtb', 'country', 'city', 'benefits', 'prepMethod', 'updatedAt']);
+        allow delete: if isValidId(foodId) && isOwner(userId);
+      }
+
+      match /reminders/{reminderId} {
+        allow get: if isValidId(reminderId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(reminderId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'title', 'type', 'timeLabel', 'enabled', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'type', 'timeLabel', 'enabled', 'createdAt', 'updatedAt']) &&
+          isValidReminderSetting(incoming(), userId);
+        allow update: if isValidId(reminderId) && isOwner(userId) &&
+          isValidReminderSetting(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'type', 'timeLabel', 'enabled', 'updatedAt']);
+        allow delete: if isValidId(reminderId) && isOwner(userId);
+      }
+
+      match /challenge_progress/{challengeId} {
+        allow get: if isValidId(challengeId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(challengeId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'challengeTitle', 'targetDays', 'completedDays', 'joined', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'challengeTitle', 'targetDays', 'completedDays', 'joined', 'createdAt', 'updatedAt']) &&
+          isValidChallengeProgress(incoming(), userId);
+        allow update: if isValidId(challengeId) && isOwner(userId) &&
+          isValidChallengeProgress(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['completedDays', 'joined', 'updatedAt']);
+        allow delete: if isValidId(challengeId) && isOwner(userId);
+      }
+    }
+
+    // --- Shared Public Community Collections (explicit visibility filter) ---
+    match /challenges/{challengeId} {
+      allow get: if isValidId(challengeId) && isSignedIn() && (existing().visibility == 'PUBLIC' || existing().creatorId == request.auth.uid);
+      allow list: if isSignedIn() && existing().visibility == 'PUBLIC';
+      allow create: if isValidId(challengeId) && isSignedIn() &&
+        incoming().keys().hasAll(['creatorId', 'creatorName', 'title', 'description', 'category', 'targetDays', 'visibility', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['creatorId', 'creatorName', 'title', 'description', 'category', 'targetDays', 'visibility', 'createdAt', 'updatedAt']) &&
+        isValidCommunityChallenge(incoming());
+      allow update: if isValidId(challengeId) && isSignedIn() &&
+        isValidCommunityChallenge(incoming()) &&
+        existing().creatorId == request.auth.uid &&
+        incoming().creatorId == existing().creatorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'targetDays', 'updatedAt']);
+      allow delete: if isValidId(challengeId) && isSignedIn() && existing().creatorId == request.auth.uid;
+    }
+
+    match /community_posts/{postId} {
+      allow get: if isValidId(postId) && isSignedIn() && (existing().visibility == 'PUBLIC' || existing().creatorId == request.auth.uid);
+      allow list: if isSignedIn() && existing().visibility == 'PUBLIC';
+      allow create: if isValidId(postId) && isSignedIn() &&
+        incoming().keys().hasAll(['creatorId', 'creatorName', 'message', 'achievementTag', 'visibility', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['creatorId', 'creatorName', 'message', 'achievementTag', 'visibility', 'createdAt', 'updatedAt']) &&
+        isValidCommunityPost(incoming());
+      allow update: if isValidId(postId) && isSignedIn() &&
+        isValidCommunityPost(incoming()) &&
+        existing().creatorId == request.auth.uid &&
+        incoming().creatorId == existing().creatorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['message', 'achievementTag', 'updatedAt']);
+      allow delete: if isValidId(postId) && isSignedIn() && existing().creatorId == request.auth.uid;
+    }
+  }
+}

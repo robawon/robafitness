@@ -1,0 +1,6 @@
+{
+  "name": "RobaFitness",
+  "description": "AI-powered personal fitness, workout, nutrition, local food discovery, and recovery platform. Train Smarter. Eat Better. Live Stronger.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

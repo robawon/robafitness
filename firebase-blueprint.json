@@ -1,0 +1,298 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Personalized fitness profile, targets, location, and preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "age": { "type": "integer" },
+        "gender": { "type": "string" },
+        "heightCm": { "type": "number" },
+        "currentWeightKg": { "type": "number" },
+        "targetWeightKg": { "type": "number" },
+        "experience": { "type": "string" },
+        "goal": { "type": "string" },
+        "workoutLocation": { "type": "string" },
+        "equipment": { "type": "string" },
+        "daysPerWeek": { "type": "integer" },
+        "workoutDurationMin": { "type": "integer" },
+        "dietaryPreferences": { "type": "string" },
+        "allergies": { "type": "string" },
+        "foodBudget": { "type": "string" },
+        "country": { "type": "string" },
+        "city": { "type": "string" },
+        "activityLevel": { "type": "string" },
+        "calorieTarget": { "type": "integer" },
+        "proteinTargetG": { "type": "integer" },
+        "carbsTargetG": { "type": "integer" },
+        "fatTargetG": { "type": "integer" },
+        "waterTargetMl": { "type": "integer" },
+        "onboardingComplete": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Use FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "fullName", "goal", "calorieTarget", "proteinTargetG", "carbsTargetG", "fatTargetG", "waterTargetMl", "onboardingComplete", "createdAt", "updatedAt"]
+    },
+    "WorkoutSession": {
+      "title": "WorkoutSession",
+      "description": "Planned, active, or completed workout session with exercise log summaries.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "focusArea": { "type": "string" },
+        "status": { "type": "string", "enum": ["PLANNED", "ACTIVE", "COMPLETED"] },
+        "durationMinutes": { "type": "integer" },
+        "totalSets": { "type": "integer" },
+        "totalReps": { "type": "integer" },
+        "totalVolumeKg": { "type": "number" },
+        "estimatedCalories": { "type": "integer" },
+        "energyLevel": { "type": "integer" },
+        "notes": { "type": "string" },
+        "exerciseSummaries": { "type": "array" },
+        "dateKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "focusArea", "status", "durationMinutes", "totalSets", "totalReps", "totalVolumeKg", "estimatedCalories", "dateKey", "createdAt", "updatedAt"]
+    },
+    "PersonalRecord": {
+      "title": "PersonalRecord",
+      "description": "Exercise personal record for max weight or reps.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "exerciseName": { "type": "string" },
+        "maxWeightKg": { "type": "number" },
+        "reps": { "type": "integer" },
+        "dateKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "exerciseName", "maxWeightKg", "reps", "dateKey", "createdAt", "updatedAt"]
+    },
+    "FoodLog": {
+      "title": "FoodLog",
+      "description": "Logged food entry with macro breakdown and verification label.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "mealType": { "type": "string", "enum": ["BREAKFAST", "LUNCH", "DINNER", "SNACK"] },
+        "servingSize": { "type": "string" },
+        "calories": { "type": "integer" },
+        "proteinG": { "type": "number" },
+        "carbsG": { "type": "number" },
+        "fatG": { "type": "number" },
+        "fiberG": { "type": "number" },
+        "source": { "type": "string", "enum": ["VERIFIED_LOCAL", "MANUAL", "AI_ESTIMATE"] },
+        "dateKey": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "mealType", "servingSize", "calories", "proteinG", "carbsG", "fatG", "source", "dateKey", "createdAt", "updatedAt"]
+    },
+    "HydrationLog": {
+      "title": "HydrationLog",
+      "description": "Daily water consumption entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "amountMl": { "type": "integer" },
+        "dateKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "amountMl", "dateKey", "createdAt", "updatedAt"]
+    },
+    "MealPlan": {
+      "title": "MealPlan",
+      "description": "Saved or AI-generated daily meal plan.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "totalCalories": { "type": "integer" },
+        "totalProteinG": { "type": "integer" },
+        "totalCarbsG": { "type": "integer" },
+        "totalFatG": { "type": "integer" },
+        "budgetLabel": { "type": "string" },
+        "meals": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "dateKey", "totalCalories", "totalProteinG", "totalCarbsG", "totalFatG", "meals", "createdAt", "updatedAt"]
+    },
+    "GroceryItem": {
+      "title": "GroceryItem",
+      "description": "Categorized grocery list item with estimated local cost.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string", "enum": ["GRAINS", "PROTEIN", "PRODUCE", "DAIRY", "LEGUMES", "PANTRY"] },
+        "quantityLabel": { "type": "string" },
+        "estimatedPriceEtb": { "type": "number" },
+        "purchased": { "type": "boolean" },
+        "localSourceHint": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "category", "quantityLabel", "estimatedPriceEtb", "purchased", "createdAt", "updatedAt"]
+    },
+    "BodyMeasurement": {
+      "title": "BodyMeasurement",
+      "description": "Weight and body circumference progress record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "weightKg": { "type": "number" },
+        "waistCm": { "type": "number" },
+        "chestCm": { "type": "number" },
+        "armCm": { "type": "number" },
+        "thighCm": { "type": "number" },
+        "dateKey": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "weightKg", "dateKey", "createdAt", "updatedAt"]
+    },
+    "RecoveryLog": {
+      "title": "RecoveryLog",
+      "description": "Daily sleep, soreness, and fatigue tracking entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sleepHours": { "type": "number" },
+        "sleepQuality": { "type": "integer" },
+        "sorenessLevel": { "type": "integer" },
+        "fatigueLevel": { "type": "integer" },
+        "note": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sleepHours", "sleepQuality", "sorenessLevel", "fatigueLevel", "dateKey", "createdAt", "updatedAt"]
+    },
+    "AiMessage": {
+      "title": "AiMessage",
+      "description": "Persisted conversational AI fitness coach message.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["USER", "COACH"] },
+        "content": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "content", "createdAt", "updatedAt"]
+    },
+    "CustomLocalFood": {
+      "title": "CustomLocalFood",
+      "description": "User-submitted or updated local food estimate.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "servingSize": { "type": "string" },
+        "calories": { "type": "integer" },
+        "proteinG": { "type": "number" },
+        "carbsG": { "type": "number" },
+        "fatG": { "type": "number" },
+        "estimatedPriceEtb": { "type": "number" },
+        "country": { "type": "string" },
+        "city": { "type": "string" },
+        "benefits": { "type": "string" },
+        "prepMethod": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "category", "servingSize", "calories", "proteinG", "carbsG", "fatG", "estimatedPriceEtb", "country", "city", "createdAt", "updatedAt"]
+    },
+    "ReminderSetting": {
+      "title": "ReminderSetting",
+      "description": "User reminder preference entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "type": { "type": "string", "enum": ["WORKOUT", "MEAL", "WATER", "SLEEP", "PROGRESS"] },
+        "timeLabel": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "type", "timeLabel", "enabled", "createdAt", "updatedAt"]
+    },
+    "CommunityChallenge": {
+      "title": "CommunityChallenge",
+      "description": "Publicly visible fitness challenge created by a member.",
+      "type": "object",
+      "properties": {
+        "creatorId": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string", "enum": ["STRENGTH", "CONSISTENCY", "NUTRITION", "HYDRATION"] },
+        "targetDays": { "type": "integer" },
+        "visibility": { "type": "string", "enum": ["PUBLIC"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["creatorId", "creatorName", "title", "description", "category", "targetDays", "visibility", "createdAt", "updatedAt"]
+    },
+    "ChallengeProgress": {
+      "title": "ChallengeProgress",
+      "description": "User progress on a joined challenge.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "challengeTitle": { "type": "string" },
+        "targetDays": { "type": "integer" },
+        "completedDays": { "type": "integer" },
+        "joined": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "challengeTitle", "targetDays", "completedDays", "joined", "createdAt", "updatedAt"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Shared achievement post with explicit user consent.",
+      "type": "object",
+      "properties": {
+        "creatorId": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "message": { "type": "string" },
+        "achievementTag": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["PUBLIC"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["creatorId", "creatorName", "message", "achievementTag", "visibility", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User profile document" },
+    "/users/{userId}/workouts/{workoutId}": { "schema": { "$ref": "#/entities/WorkoutSession" }, "description": "User workout logs" },
+    "/users/{userId}/personal_records/{prId}": { "schema": { "$ref": "#/entities/PersonalRecord" }, "description": "User personal records" },
+    "/users/{userId}/food_logs/{logId}": { "schema": { "$ref": "#/entities/FoodLog" }, "description": "User daily food logs" },
+    "/users/{userId}/hydration_logs/{logId}": { "schema": { "$ref": "#/entities/HydrationLog" }, "description": "User water intake logs" },
+    "/users/{userId}/meal_plans/{planId}": { "schema": { "$ref": "#/entities/MealPlan" }, "description": "User saved meal plans" },
+    "/users/{userId}/grocery_items/{itemId}": { "schema": { "$ref": "#/entities/GroceryItem" }, "description": "User grocery list items" },
+    "/users/{userId}/measurements/{measurementId}": { "schema": { "$ref": "#/entities/BodyMeasurement" }, "description": "User body measurements" },
+    "/users/{userId}/recovery_logs/{logId}": { "schema": { "$ref": "#/entities/RecoveryLog" }, "description": "User recovery & sleep logs" },
+    "/users/{userId}/ai_messages/{messageId}": { "schema": { "$ref": "#/entities/AiMessage" }, "description": "User AI coach chat history" },
+    "/users/{userId}/custom_foods/{foodId}": { "schema": { "$ref": "#/entities/CustomLocalFood" }, "description": "User local food entries" },
+    "/users/{userId}/reminders/{reminderId}": { "schema": { "$ref": "#/entities/ReminderSetting" }, "description": "User reminder settings" },
+    "/users/{userId}/challenge_progress/{challengeId}": { "schema": { "$ref": "#/entities/ChallengeProgress" }, "description": "User challenge participation" },
+    "/challenges/{challengeId}": { "schema": { "$ref": "#/entities/CommunityChallenge" }, "description": "Public community challenges" },
+    "/community_posts/{postId}": { "schema": { "$ref": "#/entities/CommunityPost" }, "description": "Shared achievement posts" }
+  }
+}

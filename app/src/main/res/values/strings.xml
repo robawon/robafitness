@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">RobaFitness</string>
+    <string name="brand_slogan">Train Smarter. Eat Better. Live Stronger.</string>
+    <string name="safety_disclaimer">RobaFitness provides fitness and nutrition guidance only and does not diagnose medical conditions or replace professional healthcare advice.</string>
+    <string name="estimate_notice">Estimated prices and nutritional values are provided for practical planning and may vary by market, season, and preparation.</string>
+</resources>

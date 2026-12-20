@@ -1,0 +1,432 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.FitnessCenter
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.FitnessCenter
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ai.RobaAiService
+import com.example.core.ThemePreferences
+import com.example.core.authStateFlow
+import com.example.core.configureAppCheck
+import com.example.core.signOutUser
+import com.example.data.RobaRepository
+import com.example.data.UiState
+import com.example.ui.RobaViewModel
+import com.example.ui.screens.AiCoachScreen
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CommunityScreen
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.GroceryPlannerScreen
+import com.example.ui.screens.LocalFoodDiscoveryScreen
+import com.example.ui.screens.MoreHubScreen
+import com.example.ui.screens.NutritionScreen
+import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.ProgressScreen
+import com.example.ui.screens.RecoveryScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.WorkoutsScreen
+import com.example.ui.theme.RobaFitnessTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Step 1: Configure Firebase App Check with launch intent BEFORE UI, ViewModels, or Firebase calls
+        configureAppCheck(this, intent)
+        enableEdgeToEdge()
+
+        setContent {
+            val prefs = remember(applicationContext) { ThemePreferences(applicationContext) }
+            val darkTheme by prefs.darkThemeEnabled.collectAsStateWithLifecycle(initialValue = true)
+            val affordableMode by prefs.affordableModeEnabled.collectAsStateWithLifecycle(initialValue = true)
+            val scope = rememberCoroutineScope()
+
+            RobaFitnessTheme(darkTheme = darkTheme) {
+                RobaAppRoot(
+                    darkTheme = darkTheme,
+                    affordableMode = affordableMode,
+                    onToggleDarkTheme = { enabled -> scope.launch { prefs.setDarkTheme(enabled) } },
+                    onToggleAffordableMode = { enabled -> scope.launch { prefs.setAffordableMode(enabled) } }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RobaAppRoot(
+    darkTheme: Boolean,
+    affordableMode: Boolean,
+    onToggleDarkTheme: (Boolean) -> Unit,
+    onToggleAffordableMode: (Boolean) -> Unit
+) {
+    val auth = Firebase.auth
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val user = currentUser
+
+    if (user == null) {
+        AuthScreen(onAuthSuccess = { /* AuthStateListener drives navigation */ })
+    } else {
+        key(user.uid) {
+            AuthenticatedRobaApp(
+                currentUserId = user.uid,
+                userDisplayName = user.displayName ?: "Athlete",
+                darkTheme = darkTheme,
+                affordableMode = affordableMode,
+                onToggleDarkTheme = onToggleDarkTheme,
+                onToggleAffordableMode = onToggleAffordableMode
+            )
+        }
+    }
+}
+
+private data class BottomTab(
+    val route: String,
+    val label: String,
+    val icon: ImageVector,
+    val selectedIcon: ImageVector
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AuthenticatedRobaApp(
+    currentUserId: String,
+    userDisplayName: String,
+    darkTheme: Boolean,
+    affordableMode: Boolean,
+    onToggleDarkTheme: (Boolean) -> Unit,
+    onToggleAffordableMode: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val vm: RobaViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val dbId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(dbId)
+                RobaViewModel(RobaRepository(db), RobaAiService(), currentUserId)
+            }
+        }
+    )
+
+    val profileState by vm.profileState.collectAsStateWithLifecycle()
+    val workoutsState by vm.workoutsState.collectAsStateWithLifecycle()
+    val prsState by vm.prsState.collectAsStateWithLifecycle()
+    val foodLogsState by vm.foodLogsState.collectAsStateWithLifecycle()
+    val hydrationState by vm.hydrationState.collectAsStateWithLifecycle()
+    val mealPlansState by vm.mealPlansState.collectAsStateWithLifecycle()
+    val groceryState by vm.groceryState.collectAsStateWithLifecycle()
+    val measurementsState by vm.measurementsState.collectAsStateWithLifecycle()
+    val recoveryState by vm.recoveryState.collectAsStateWithLifecycle()
+    val aiMessagesState by vm.aiMessagesState.collectAsStateWithLifecycle()
+    val customFoodsState by vm.customFoodsState.collectAsStateWithLifecycle()
+    val remindersState by vm.remindersState.collectAsStateWithLifecycle()
+    val challengeProgressState by vm.challengeProgressState.collectAsStateWithLifecycle()
+    val publicChallengesState by vm.publicChallengesState.collectAsStateWithLifecycle()
+    val publicPostsState by vm.publicPostsState.collectAsStateWithLifecycle()
+
+    val activeWorkout by vm.activeWorkout.collectAsStateWithLifecycle()
+    val lastSummary by vm.lastSummary.collectAsStateWithLifecycle()
+    val toastMsg by vm.toastMessage.collectAsStateWithLifecycle()
+    val coachLoading by vm.aiCoachLoading.collectAsStateWithLifecycle()
+    val streamingReply by vm.aiStreamingReply.collectAsStateWithLifecycle()
+    val aiError by vm.aiError.collectAsStateWithLifecycle()
+    val foodAnalysisState by vm.foodAnalysisState.collectAsStateWithLifecycle()
+    val mealPlanGenState by vm.mealPlanGenState.collectAsStateWithLifecycle()
+    val progressReportState by vm.progressReportState.collectAsStateWithLifecycle()
+    val dashboardTipState by vm.dashboardInsightState.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(toastMsg) {
+        val m = toastMsg
+        if (m != null) {
+            snackbarHostState.showSnackbar(m)
+            vm.clearToast()
+        }
+    }
+
+    var currentRoute by remember { mutableStateOf("dashboard") }
+    var editingProfile by remember { mutableStateOf(false) }
+
+    val bottomTabs = listOf(
+        BottomTab("dashboard", "Home", Icons.Outlined.Home, Icons.Rounded.Home),
+        BottomTab("workouts", "Train", Icons.Outlined.FitnessCenter, Icons.Rounded.FitnessCenter),
+        BottomTab("coach", "Coach", Icons.Outlined.AutoAwesome, Icons.Rounded.AutoAwesome),
+        BottomTab("nutrition", "Fuel", Icons.Outlined.Restaurant, Icons.Rounded.Restaurant),
+        BottomTab("more", "More", Icons.Outlined.GridView, Icons.Rounded.GridView)
+    )
+    val secondaryRoutes = setOf("discovery", "groceries", "progress", "recovery", "community", "settings")
+
+    val loadedProfile = (profileState as? UiState.Success)?.data
+    if (profileState is UiState.Loading) {
+        Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    if (editingProfile || (profileState is UiState.Success && (loadedProfile == null || !loadedProfile.onboardingComplete))) {
+        OnboardingScreen(
+            existingProfile = loadedProfile,
+            defaultName = userDisplayName,
+            isEditing = editingProfile,
+            onSave = { prof, isNew ->
+                vm.saveProfile(prof, isNew) { editingProfile = false }
+            },
+            onCancel = if (editingProfile) ({ editingProfile = false }) else null
+        )
+        return
+    }
+
+    if (currentRoute in secondaryRoutes) {
+        BackHandler { currentRoute = "more" }
+    } else if (currentRoute != "dashboard") {
+        BackHandler { currentRoute = "dashboard" }
+    }
+
+    val workouts = (workoutsState as? UiState.Success)?.data.orEmpty()
+    val prs = (prsState as? UiState.Success)?.data.orEmpty()
+    val foodLogs = (foodLogsState as? UiState.Success)?.data.orEmpty()
+    val hydrationLogs = (hydrationState as? UiState.Success)?.data.orEmpty()
+    val mealPlans = (mealPlansState as? UiState.Success)?.data.orEmpty()
+    val groceries = (groceryState as? UiState.Success)?.data.orEmpty()
+    val measurements = (measurementsState as? UiState.Success)?.data.orEmpty()
+    val recoveryLogs = (recoveryState as? UiState.Success)?.data.orEmpty()
+    val aiMessages = (aiMessagesState as? UiState.Success)?.data.orEmpty()
+    val customFoods = (customFoodsState as? UiState.Success)?.data.orEmpty()
+    val reminders = (remindersState as? UiState.Success)?.data.orEmpty()
+    val challengeProgress = (challengeProgressState as? UiState.Success)?.data.orEmpty()
+    val publicChallenges = (publicChallengesState as? UiState.Success)?.data.orEmpty()
+    val publicPosts = (publicPostsState as? UiState.Success)?.data.orEmpty()
+
+    val screenTitle = when (currentRoute) {
+        "dashboard" -> "RobaFitness"
+        "workouts" -> "Workouts"
+        "coach" -> "AI Coach"
+        "nutrition" -> "Nutrition"
+        "more" -> "Ecosystem"
+        "discovery" -> "Food Discovery"
+        "groceries" -> "Grocery Planner"
+        "progress" -> "Progress Analytics"
+        "recovery" -> "Recovery & Sleep"
+        "community" -> "Community"
+        "settings" -> "Settings"
+        else -> "RobaFitness"
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            if (currentRoute != "dashboard") {
+                TopAppBar(
+                    title = { Text(screenTitle, style = MaterialTheme.typography.titleLarge) },
+                    navigationIcon = {
+                        if (currentRoute in secondaryRoutes) {
+                            IconButton(onClick = { currentRoute = "more" }) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    )
+                )
+            }
+        },
+        bottomBar = {
+            NavigationBar(
+                windowInsets = WindowInsets.navigationBars,
+                containerColor = MaterialTheme.colorScheme.surface
+            ) {
+                bottomTabs.forEach { tab ->
+                    val isSelected = currentRoute == tab.route ||
+                        (tab.route == "more" && currentRoute in secondaryRoutes)
+                    NavigationBarItem(
+                        selected = isSelected,
+                        onClick = { currentRoute = tab.route },
+                        icon = { Icon(if (isSelected) tab.selectedIcon else tab.icon, contentDescription = tab.label) },
+                        label = { Text(tab.label, maxLines = 1) }
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            when (currentRoute) {
+                "dashboard" -> DashboardScreen(
+                    profile = loadedProfile,
+                    workouts = workouts,
+                    prs = prs,
+                    foodLogs = foodLogs,
+                    hydrationLogs = hydrationLogs,
+                    recoveryLogs = recoveryLogs,
+                    dashboardTip = dashboardTipState,
+                    onRequestTip = vm::generateDashboardTip,
+                    onQuickWater = vm::logWater,
+                    onNavigate = { currentRoute = it }
+                )
+                "workouts" -> WorkoutsScreen(
+                    workouts = workouts,
+                    prs = prs,
+                    activeWorkout = activeWorkout,
+                    lastSummary = lastSummary,
+                    onStartTemplate = vm::startWorkoutFromTemplate,
+                    onStartCustom = vm::startCustomWorkout,
+                    onUpdateSet = vm::updateActiveSet,
+                    onAddSet = vm::addSetToExercise,
+                    onSubstituteExercise = vm::substituteExercise,
+                    onUpdateNotes = vm::updateActiveNotes,
+                    onClearRest = vm::clearRestTimer,
+                    onCancelWorkout = vm::cancelActiveWorkout,
+                    onFinishWorkout = vm::finishActiveWorkout,
+                    onDismissSummary = vm::dismissSummary
+                )
+                "coach" -> AiCoachScreen(
+                    messages = aiMessages,
+                    streamingReply = streamingReply,
+                    isLoading = coachLoading,
+                    errorMessage = aiError,
+                    onSendMessage = vm::sendCoachMessage,
+                    onDismissError = vm::clearAiError
+                )
+                "nutrition" -> NutritionScreen(
+                    profile = loadedProfile,
+                    foodLogs = foodLogs,
+                    hydrationLogs = hydrationLogs,
+                    savedPlans = mealPlans,
+                    affordableMode = affordableMode,
+                    foodAnalysisState = foodAnalysisState,
+                    mealPlanGenState = mealPlanGenState,
+                    onLogFood = vm::logFood,
+                    onDeleteFood = vm::deleteFood,
+                    onLogWater = vm::logWater,
+                    onAnalyzePhoto = vm::analyzeFoodPhoto,
+                    onClearPhotoAnalysis = vm::clearFoodAnalysis,
+                    onGenerateMealPlan = vm::generateAiMealPlan,
+                    onSendGroceries = {
+                        vm.addGeneratedGroceriesToList(it)
+                        currentRoute = "groceries"
+                    }
+                )
+                "more" -> MoreHubScreen(onNavigate = { currentRoute = it })
+                "discovery" -> LocalFoodDiscoveryScreen(
+                    profile = loadedProfile,
+                    customFoods = customFoods,
+                    onLogFood = vm::logFood,
+                    onAddToGroceries = vm::addGroceryItem,
+                    onAddCustomFood = vm::addCustomLocalFood
+                )
+                "groceries" -> GroceryPlannerScreen(
+                    items = groceries,
+                    affordableMode = affordableMode,
+                    onToggleAffordableMode = onToggleAffordableMode,
+                    onAddItem = vm::addGroceryItem,
+                    onTogglePurchased = vm::toggleGrocery,
+                    onDeleteItem = vm::deleteGrocery
+                )
+                "progress" -> ProgressScreen(
+                    measurements = measurements,
+                    workouts = workouts,
+                    foodLogs = foodLogs,
+                    prs = prs,
+                    progressReport = progressReportState,
+                    onLogMeasurement = vm::logMeasurement,
+                    onGenerateReport = vm::generateProgressReport
+                )
+                "recovery" -> RecoveryScreen(
+                    recoveryLogs = recoveryLogs,
+                    hydrationLogs = hydrationLogs,
+                    onSaveRecovery = vm::logRecovery
+                )
+                "community" -> CommunityScreen(
+                    workouts = workouts,
+                    prs = prs,
+                    challenges = publicChallenges,
+                    progressList = challengeProgress,
+                    posts = publicPosts,
+                    onCreateChallenge = vm::createChallenge,
+                    onJoinOrCheckIn = vm::joinOrCheckInChallenge,
+                    onSharePost = vm::shareAchievement
+                )
+                "settings" -> SettingsScreen(
+                    profile = loadedProfile,
+                    darkTheme = darkTheme,
+                    affordableMode = affordableMode,
+                    reminders = reminders,
+                    onToggleTheme = onToggleDarkTheme,
+                    onToggleAffordable = onToggleAffordableMode,
+                    onEditProfile = { editingProfile = true },
+                    onToggleReminder = vm::toggleReminder,
+                    onAddDefaultReminders = {
+                        vm.createReminder("Morning Hydration", "WATER", "08:00")
+                        vm.createReminder("Daily Training Session", "WORKOUT", "17:30")
+                        vm.createReminder("Protein & Dinner Check", "MEAL", "19:30")
+                        vm.createReminder("Sleep Wind-Down", "SLEEP", "22:30")
+                        vm.createReminder("Weekly Progress Check-In", "PROGRESS", "Sun 09:00")
+                    },
+                    onSignOut = {
+                        signOutUser(credentialManager, scope)
+                    }
+                )
+            }
+        }
+    }
+}
