@@ -21,7 +21,7 @@ import kotlinx.coroutines.tasks.await
 class RobaRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
-) {
+) : RobaDataSource {
     private fun requireUserId(): String =
         auth.currentUser?.uid
             ?: throw IllegalStateException("Please sign in with Google to sync your fitness data.")
@@ -56,7 +56,7 @@ class RobaRepository(
         )
     }
 
-    fun observeProfile(uid: String): Flow<UserProfile?> = flow {
+    override fun observeProfile(uid: String): Flow<UserProfile?> = flow {
         val path = "users/$uid"
         emitAll(
             userDoc(uid).snapshots()
@@ -82,43 +82,43 @@ class RobaRepository(
         )
     }
 
-    fun observeWorkouts(uid: String): Flow<List<WorkoutSession>> =
+    override fun observeWorkouts(uid: String): Flow<List<WorkoutSession>> =
         observeSubcollection(uid, "workouts")
 
-    fun observePersonalRecords(uid: String): Flow<List<PersonalRecord>> =
+    override fun observePersonalRecords(uid: String): Flow<List<PersonalRecord>> =
         observeSubcollection(uid, "personal_records")
 
-    fun observeFoodLogs(uid: String): Flow<List<FoodLog>> =
+    override fun observeFoodLogs(uid: String): Flow<List<FoodLog>> =
         observeSubcollection(uid, "food_logs")
 
-    fun observeHydrationLogs(uid: String): Flow<List<HydrationLog>> =
+    override fun observeHydrationLogs(uid: String): Flow<List<HydrationLog>> =
         observeSubcollection(uid, "hydration_logs")
 
-    fun observeMealPlans(uid: String): Flow<List<MealPlan>> =
+    override fun observeMealPlans(uid: String): Flow<List<MealPlan>> =
         observeSubcollection(uid, "meal_plans")
 
-    fun observeGroceryItems(uid: String): Flow<List<GroceryItem>> =
+    override fun observeGroceryItems(uid: String): Flow<List<GroceryItem>> =
         observeSubcollection(uid, "grocery_items")
 
-    fun observeMeasurements(uid: String): Flow<List<BodyMeasurement>> =
+    override fun observeMeasurements(uid: String): Flow<List<BodyMeasurement>> =
         observeSubcollection(uid, "measurements")
 
-    fun observeRecoveryLogs(uid: String): Flow<List<RecoveryLog>> =
+    override fun observeRecoveryLogs(uid: String): Flow<List<RecoveryLog>> =
         observeSubcollection(uid, "recovery_logs")
 
-    fun observeAiMessages(uid: String): Flow<List<AiMessage>> =
+    override fun observeAiMessages(uid: String): Flow<List<AiMessage>> =
         observeSubcollection(uid, "ai_messages")
 
-    fun observeCustomFoods(uid: String): Flow<List<CustomLocalFood>> =
+    override fun observeCustomFoods(uid: String): Flow<List<CustomLocalFood>> =
         observeSubcollection(uid, "custom_foods")
 
-    fun observeReminders(uid: String): Flow<List<ReminderSetting>> =
+    override fun observeReminders(uid: String): Flow<List<ReminderSetting>> =
         observeSubcollection(uid, "reminders")
 
-    fun observeChallengeProgress(uid: String): Flow<List<ChallengeProgress>> =
+    override fun observeChallengeProgress(uid: String): Flow<List<ChallengeProgress>> =
         observeSubcollection(uid, "challenge_progress")
 
-    fun observePublicChallenges(uid: String): Flow<List<CommunityChallenge>> = flow {
+    override fun observePublicChallenges(uid: String): Flow<List<CommunityChallenge>> = flow {
         val path = "challenges"
         emitAll(
             db.collection("challenges")
@@ -144,7 +144,7 @@ class RobaRepository(
         )
     }
 
-    fun observePublicPosts(uid: String): Flow<List<CommunityPost>> = flow {
+    override fun observePublicPosts(uid: String): Flow<List<CommunityPost>> = flow {
         val path = "community_posts"
         emitAll(
             db.collection("community_posts")
@@ -172,7 +172,7 @@ class RobaRepository(
 
     // --- Writes (Result<T>, server timestamps, null stripping, zero "id" keys) ---
 
-    suspend fun saveProfile(profile: UserProfile, isNew: Boolean): Result<Unit> {
+    override suspend fun saveProfile(profile: UserProfile, isNew: Boolean): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
             val uid = requireUserId()
@@ -228,7 +228,7 @@ class RobaRepository(
         }
     }
 
-    suspend fun saveCompletedWorkout(session: WorkoutSession): Result<Unit> {
+    override suspend fun saveCompletedWorkout(session: WorkoutSession): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/workouts"
         return try {
             val uid = requireUserId()
@@ -261,7 +261,7 @@ class RobaRepository(
         }
     }
 
-    suspend fun upsertPersonalRecord(
+    override suspend fun upsertPersonalRecord(
         exerciseName: String,
         maxWeightKg: Double,
         reps: Long,
@@ -307,7 +307,7 @@ class RobaRepository(
         }
     }
 
-    suspend fun addFoodLog(log: FoodLog): Result<Unit> {
+    override suspend fun addFoodLog(log: FoodLog): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/food_logs"
         return try {
             val uid = requireUserId()
@@ -342,7 +342,7 @@ class RobaRepository(
         }
     }
 
-    suspend fun deleteFoodLog(logId: String): Result<Unit> {
+    override suspend fun deleteFoodLog(logId: String): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/food_logs/$logId"
         return try {
             val uid = requireUserId()
@@ -358,7 +358,7 @@ class RobaRepository(
         }
     }
 
-    suspend fun addHydration(amountMl: Long, dateKey: String): Result<Unit> {
+    override suspend fun addHydration(amountMl: Long, dateKey: String): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/hydration_logs"
         return try {
             val uid = requireUserId()
@@ -382,7 +382,7 @@ class RobaRepository(
         }
     }
 
-    suspend fun saveMealPlan(plan: MealPlan): Result<Unit> {
+    override suspend fun saveMealPlan(plan: MealPlan): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/meal_plans"
         return try {
             val uid = requireUserId()
@@ -412,7 +412,7 @@ class RobaRepository(
         }
     }
 
-    suspend fun addGroceryItem(item: GroceryItem): Result<Unit> {
+    override suspend fun addGroceryItem(item: GroceryItem): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/grocery_items"
         return try {
             val uid = requireUserId()
@@ -441,7 +441,7 @@ class RobaRepository(
         }
     }
 
-    suspend fun toggleGroceryPurchased(itemId: String, purchased: Boolean): Result<Unit> {
+    override suspend fun toggleGroceryPurchased(itemId: String, purchased: Boolean): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/grocery_items/$itemId"
         return try {
             val uid = requireUserId()
@@ -462,7 +462,7 @@ class RobaRepository(
         }
     }
 
-    suspend fun deleteGroceryItem(itemId: String): Result<Unit> {
+    override suspend fun deleteGroceryItem(itemId: String): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/grocery_items/$itemId"
         return try {
             val uid = requireUserId()
@@ -478,7 +478,7 @@ class RobaRepository(
         }
     }
 
-    suspend fun addMeasurement(m: BodyMeasurement): Result<Unit> {
+    override suspend fun addMeasurement(m: BodyMeasurement): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/measurements"
         return try {
             val uid = requireUserId()
@@ -507,7 +507,7 @@ class RobaRepository(
         }
     }
 
-    suspend fun addRecoveryLog(r: RecoveryLog): Result<Unit> {
+    override suspend fun addRecoveryLog(r: RecoveryLog): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/recovery_logs"
         return try {
             val uid = requireUserId()
@@ -535,7 +535,7 @@ class RobaRepository(
         }
     }
 
-    suspend fun addAiMessage(role: String, content: String): Result<Unit> {
+    override suspend fun addAiMessage(role: String, content: String): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/ai_messages"
         return try {
             val uid = requireUserId()
@@ -560,7 +560,26 @@ class RobaRepository(
         }
     }
 
-    suspend fun addCustomLocalFood(food: CustomLocalFood): Result<Unit> {
+    override suspend fun clearAiMessages(uid: String): Result<Unit> {
+        val path = "users/$uid/ai_messages"
+        return try {
+            val activeUid = requireUserId()
+            val docs = userDoc(activeUid).collection("ai_messages").get().await().documents
+            docs.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun addCustomLocalFood(food: CustomLocalFood): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/custom_foods"
         return try {
             val uid = requireUserId()
@@ -594,7 +613,7 @@ class RobaRepository(
         }
     }
 
-    suspend fun saveReminder(reminder: ReminderSetting, idOverride: String? = null): Result<Unit> {
+    override suspend fun saveReminder(reminder: ReminderSetting, idOverride: String?): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/reminders"
         return try {
             val uid = requireUserId()
@@ -634,7 +653,7 @@ class RobaRepository(
         }
     }
 
-    suspend fun createPublicChallenge(
+    override suspend fun createPublicChallenge(
         creatorName: String,
         title: String,
         description: String,
@@ -669,7 +688,7 @@ class RobaRepository(
         }
     }
 
-    suspend fun joinOrCheckInChallenge(
+    override suspend fun joinOrCheckInChallenge(
         challengeId: String,
         title: String,
         targetDays: Long,
@@ -712,7 +731,7 @@ class RobaRepository(
         }
     }
 
-    suspend fun createCommunityPost(
+    override suspend fun createCommunityPost(
         creatorName: String,
         message: String,
         achievementTag: String

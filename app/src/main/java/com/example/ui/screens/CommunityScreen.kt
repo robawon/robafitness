@@ -56,6 +56,7 @@ fun CommunityScreen(
     challenges: List<CommunityChallenge>,
     progressList: List<ChallengeProgress>,
     posts: List<CommunityPost>,
+    isCloudSynced: Boolean = true,
     onCreateChallenge: (String, String, String, Long) -> Unit,
     onJoinOrCheckIn: (CommunityChallenge, ChallengeProgress?) -> Unit,
     onSharePost: (String, String) -> Unit
@@ -96,15 +97,41 @@ fun CommunityScreen(
             }
         }
 
+        if (!isCloudSynced) {
+            item {
+                RobaCard {
+                    Text(
+                        "On-Device Mode",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Your personal badges work locally! To join or publish shared community challenges, connect Google in Settings for cloud sync.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
         // Actions
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { showChallengeDialog = true }, modifier = Modifier.weight(1f)) {
+                Button(
+                    onClick = { showChallengeDialog = true },
+                    enabled = isCloudSynced,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Icon(Icons.Rounded.Add, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
                     Text("New Challenge")
                 }
-                OutlinedButton(onClick = { showShareDialog = true }, modifier = Modifier.weight(1f)) {
+                OutlinedButton(
+                    onClick = { showShareDialog = true },
+                    enabled = isCloudSynced,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Text("Share Win")
                 }
             }

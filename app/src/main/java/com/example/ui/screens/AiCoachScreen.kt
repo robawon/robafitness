@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -16,9 +17,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -38,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.example.data.AiMessage
 import com.example.ui.components.EstimateBanner
@@ -48,11 +54,16 @@ fun AiCoachScreen(
     streamingReply: String?,
     isLoading: Boolean,
     errorMessage: String?,
+    canRetry: Boolean = false,
     onSendMessage: (String) -> Unit,
+    onRetryLastMessage: () -> Unit = {},
+    onClearChat: () -> Unit = {},
     onDismissError: () -> Unit
 ) {
     var input by remember { mutableStateOf("") }
-    val sorted = remember(messages) { messages.sortedBy { it.createdAt?.seconds ?: 0L } }
+    val sorted = remember(messages) {
+        messages.sortedWith(compareBy({ it.createdAt?.seconds ?: 0L }, { it.createdAt?.nanoseconds ?: 0 }))
+    }
     val listState = rememberLazyListState()
 
     val quickPrompts = listOf(
@@ -63,6 +74,14 @@ fun AiCoachScreen(
         "How should I recover after leg day?"
     )
 
+    val dispatchInput = {
+        val toSend = input.trim()
+        if (toSend.isNotEmpty() && !isLoading) {
+            input = ""
+            onSendMessage(toSend)
+        }
+    }
+
     LaunchedEffect(sorted.size, streamingReply) {
         val totalItems = sorted.size + if (streamingReply != null) 1 else 0
         if (totalItems > 0) {
@@ -70,11 +89,35 @@ fun AiCoachScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        EstimateBanner(
-            text = "RobaCoach uses Gemini AI for fitness guidance only — not medical diagnosis or healthcare replacement.",
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-        )
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 8.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            EstimateBanner(
+                text = "RobaCoach uses Gemini AI for fitness guidance only — not medical diagnosis.",
+                modifier = Modifier.weight(1f)
+            )
+            if (sorted.isNotEmpty()) {
+                IconButton(
+                    onClick = onClearChat,
+                    enabled = !isLoading,
+                    modifier = Modifier.testTag("coach_clear_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Clear coach conversation",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
 
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
@@ -94,27 +137,50 @@ fun AiCoachScreen(
             Surface(
                 color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
                 shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Text(
                         errorMessage,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.weight(1f)
+                        color = MaterialTheme.colorScheme.error
                     )
-                    TextButton(onClick = onDismissError) { Text("Dismiss") }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        if (canRetry) {
+                            TextButton(
+                                onClick = onRetryLastMessage,
+                                enabled = !isLoading,
+                                modifier = Modifier.testTag("coach_retry_btn")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Retry")
+                            }
+                        }
+                        TextButton(onClick = onDismissError) { Text("Dismiss") }
+                    }
                 }
             }
         }
 
         LazyColumn(
             state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -184,24 +250,24 @@ fun AiCoachScreen(
                 value = input,
                 onValueChange = { input = it },
                 placeholder = { Text("Ask RobaCoach...") },
-                modifier = Modifier.weight(1f).testTag("coach_input_field"),
-                maxLines = 3
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("coach_input_field"),
+                maxLines = 3,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { dispatchInput() })
             )
             Spacer(Modifier.width(8.dp))
             IconButton(
-                onClick = {
-                    val toSend = input.trim()
-                    if (toSend.isNotEmpty()) {
-                        input = ""
-                        onSendMessage(toSend)
-                    }
-                },
+                onClick = dispatchInput,
                 enabled = !isLoading && input.isNotBlank(),
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
-                modifier = Modifier.size(48.dp).testTag("coach_send_btn")
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("coach_send_btn")
             ) {
                 Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send message")
             }

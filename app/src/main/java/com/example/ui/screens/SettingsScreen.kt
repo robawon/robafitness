@@ -16,9 +16,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -39,12 +42,19 @@ import com.example.ui.components.EstimateBanner
 import com.example.ui.components.RobaCard
 import com.example.ui.components.SectionHeader
 
+import androidx.compose.foundation.layout.size
+
 @Composable
 fun SettingsScreen(
     profile: UserProfile?,
     darkTheme: Boolean,
     affordableMode: Boolean,
     reminders: List<ReminderSetting>,
+    isCloudSynced: Boolean = true,
+    accountEmail: String = "",
+    isConnectingGoogle: Boolean = false,
+    googleConnectError: String? = null,
+    onConnectGoogle: (() -> Unit)? = null,
     onToggleTheme: (Boolean) -> Unit,
     onToggleAffordable: (Boolean) -> Unit,
     onEditProfile: () -> Unit,
@@ -95,6 +105,64 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.Edit, contentDescription = null)
                         Spacer(Modifier.width(4.dp))
                         Text("Edit")
+                    }
+                }
+            }
+        }
+
+        item {
+            RobaCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (isCloudSynced) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                        contentDescription = null,
+                        tint = if (isCloudSynced) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isCloudSynced) "Google Cloud Sync Active" else "On-Device Mode",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (isCloudSynced) {
+                                accountEmail.ifBlank { "Backed up securely with Google." }
+                            } else {
+                                "Your workouts & nutrition are saved locally on this device.${if (accountEmail.isNotBlank()) " ($accountEmail)" else ""}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (!isCloudSynced && onConnectGoogle != null) {
+                    Spacer(Modifier.height(10.dp))
+                    if (googleConnectError != null) {
+                        Text(
+                            text = googleConnectError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    Button(
+                        onClick = onConnectGoogle,
+                        enabled = !isConnectingGoogle,
+                        modifier = Modifier.fillMaxWidth().testTag("connect_google_settings_btn")
+                    ) {
+                        if (isConnectingGoogle) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Text("Connect Google for Cloud Sync (Optional)")
+                        }
                     }
                 }
             }

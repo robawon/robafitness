@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -26,6 +29,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Timer
@@ -35,6 +39,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -64,12 +69,15 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.FitnessCalculator
 import com.example.data.CatalogData
+import com.example.data.ExerciseDefinition
 import com.example.data.PersonalRecord
 import com.example.data.WorkoutSession
 import com.example.data.WorkoutTemplate
 import com.example.ui.ActiveWorkoutState
 import com.example.ui.PostWorkoutSummary
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.ExerciseSimulationModal
+import com.example.ui.components.ExerciseSimulationPlayer
 import com.example.ui.components.PillBadge
 import com.example.ui.components.RobaCard
 import com.example.ui.components.SectionHeader
@@ -275,18 +283,26 @@ private fun PreWorkoutDialog(
     onStart: (Int) -> Unit
 ) {
     var energy by remember { mutableIntStateOf(4) }
+    val preMeal = remember(template.title) { CatalogData.preWorkoutMeals.random() }
+    val leadExercise = template.exercises.firstOrNull()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Before Workout: ${template.title}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (leadExercise != null) {
+                    ExerciseSimulationPlayer(
+                        exerciseName = leadExercise.name,
+                        muscleGroup = leadExercise.muscleGroup,
+                        height = 128.dp,
+                        compact = true,
+                        autoPlay = true
+                    )
+                }
                 Text("Recommended Warm-Up:", style = MaterialTheme.typography.titleSmall)
                 template.warmUp.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
-                Spacer(Modifier.height(4.dp))
-                Text("Pre-Workout Fuel:", style = MaterialTheme.typography.titleSmall)
-                Text(CatalogData.preWorkoutMeals.random(), style = MaterialTheme.typography.bodySmall)
+                Text("Pre-Workout Fuel: $preMeal", style = MaterialTheme.typography.bodySmall)
                 Text("Hydration: Sip 300–500ml water before starting.", style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(4.dp))
                 Text("Energy & Readiness: $energy / 5", style = MaterialTheme.typography.titleSmall)
                 Slider(value = energy.toFloat(), onValueChange = { energy = it.roundToInt() }, valueRange = 1f..5f, steps = 3)
             }
@@ -347,38 +363,74 @@ private fun ActiveWorkoutView(
     onCancel: () -> Unit,
     onFinish: () -> Unit
 ) {
+    var expandedDemoIdx by remember { mutableIntStateOf(0) }
+    var modalExercise by remember { mutableStateOf<ExerciseDefinition?>(null) }
+
+    val totalSets = state.exercises.sumOf { it.sets.size }
+    val completedSets = state.exercises.sumOf { ex -> ex.sets.count { it.completed } }
+    val completionFraction = if (totalSets > 0) completedSets.toFloat() / totalSets else 0f
+    val animatedProgress by animateFloatAsState(targetValue = completionFraction, label = "workout_progress")
+    val liveVolumeKg = state.exercises.sumOf { ex ->
+        ex.sets.filter { it.completed }.sumOf { s ->
+            (s.weightKg.toDoubleOrNull() ?: 0.0) * (s.reps.toIntOrNull() ?: 0)
+        }
+    }
+    val liveCalories = ((state.elapsedSeconds / 60.0) * 6.5 + liveVolumeKg * 0.015).toInt()
+
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(state.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(4.dp))
-                        Text(FitnessCalculator.formatDuration(state.elapsedSeconds), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(state.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(3.dp))
+                                Text(FitnessCalculator.formatDuration(state.elapsedSeconds), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                            Text(
+                                "$completedSets/$totalSets sets • ${liveVolumeKg.toInt()} kg • ~$liveCalories kcal",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = onCancel) { Text("Discard") }
+                        Button(onClick = onFinish, modifier = Modifier.testTag("finish_workout_btn")) { Text("Finish") }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onCancel) { Text("Discard") }
-                    Button(onClick = onFinish, modifier = Modifier.testTag("finish_workout_btn")) { Text("Finish") }
-                }
+                LinearProgressIndicator(
+                    progress = { animatedProgress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                )
             }
         }
 
-        if (state.restSecondsRemaining > 0) {
+        AnimatedVisibility(visible = state.restSecondsRemaining > 0) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -399,6 +451,7 @@ private fun ActiveWorkoutView(
         ) {
             items(state.exercises.size) { eIdx ->
                 val ex = state.exercises[eIdx]
+                val isDemoOpen = expandedDemoIdx == eIdx
                 RobaCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -415,10 +468,53 @@ private fun ActiveWorkoutView(
                             }
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = { expandedDemoIdx = if (isDemoOpen) -1 else eIdx },
+                            modifier = Modifier.testTag("active_demo_toggle_$eIdx")
+                        ) {
+                            Icon(Icons.Rounded.PlayCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isDemoOpen) "Hide Video Sim" else "Watch Video Sim")
+                        }
+                        PillBadge(ex.muscleGroup, MaterialTheme.colorScheme.primary)
+                    }
+
+                    AnimatedVisibility(visible = isDemoOpen) {
+                        ExerciseSimulationPlayer(
+                            exerciseName = ex.name,
+                            muscleGroup = ex.muscleGroup,
+                            height = 158.dp,
+                            autoPlay = true,
+                            modifier = Modifier.padding(bottom = 10.dp),
+                            onExpand = {
+                                modalExercise = CatalogData.exercises.firstOrNull {
+                                    it.name.equals(ex.name, ignoreCase = true)
+                                } ?: ExerciseDefinition(
+                                    name = ex.name,
+                                    muscleGroup = ex.muscleGroup,
+                                    equipment = "Gym / Home",
+                                    difficulty = "Active",
+                                    instructions = ex.instructions,
+                                    alternative = ex.alternative,
+                                    defaultSets = ex.sets.size,
+                                    defaultReps = ex.sets.firstOrNull()?.reps?.toIntOrNull() ?: 10,
+                                    restSeconds = ex.targetRestSec
+                                )
+                            }
+                        )
+                    }
+
                     ex.sets.forEachIndexed { sIdx, set ->
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -463,6 +559,13 @@ private fun ActiveWorkoutView(
             }
         }
     }
+
+    modalExercise?.let { ex ->
+        ExerciseSimulationModal(
+            exercise = ex,
+            onDismiss = { modalExercise = null }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -470,6 +573,8 @@ private fun ActiveWorkoutView(
 private fun ExerciseLibraryTab() {
     var query by remember { mutableStateOf("") }
     var selectedMuscle by remember { mutableStateOf("All") }
+    var expandedName by remember { mutableStateOf<String?>(CatalogData.exercises.firstOrNull()?.name) }
+    var modalExercise by remember { mutableStateOf<ExerciseDefinition?>(null) }
     val muscles = listOf("All", "Chest", "Back", "Legs", "Shoulders", "Arms", "Core", "Cardio", "Mobility")
 
     val filtered = CatalogData.exercises.filter {
@@ -499,39 +604,116 @@ private fun ExerciseLibraryTab() {
                 }
             }
         }
-        items(filtered) { ex ->
-            RobaCard {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(ex.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        item {
+            Text(
+                "${filtered.size} interactive movement simulations available",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        itemsIndexed(filtered, key = { _, ex -> ex.name }) { idx, ex ->
+            val isExpanded = expandedName == ex.name
+            RobaCard(
+                onClick = { expandedName = if (isExpanded) null else ex.name },
+                borderColor = if (isExpanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(ex.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("${ex.muscleGroup} • ${ex.equipment}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     PillBadge(ex.difficulty, MaterialTheme.colorScheme.primary)
                 }
-                Text("${ex.muscleGroup} • ${ex.equipment}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                AnimatedVisibility(visible = isExpanded) {
+                    ExerciseSimulationPlayer(
+                        exerciseName = ex.name,
+                        muscleGroup = ex.muscleGroup,
+                        height = 175.dp,
+                        autoPlay = true,
+                        modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
+                        onExpand = { modalExercise = ex }
+                    )
+                }
+
                 Spacer(Modifier.height(6.dp))
                 Text(ex.instructions, style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(4.dp))
-                Text("Alternative: ${ex.alternative}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Alt: ${ex.alternative}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { modalExercise = ex },
+                        modifier = Modifier.testTag("exercise_sim_btn_$idx")
+                    ) {
+                        Icon(Icons.Rounded.PlayCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Full Sim")
+                    }
+                }
             }
         }
+    }
+
+    modalExercise?.let { ex ->
+        ExerciseSimulationModal(
+            exercise = ex,
+            onDismiss = { modalExercise = null }
+        )
     }
 }
 
 @Composable
 private fun HistoryAndPrsTab(workouts: List<WorkoutSession>, prs: List<PersonalRecord>) {
+    var modalExercise by remember { mutableStateOf<ExerciseDefinition?>(null) }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (prs.isNotEmpty()) {
-            item { SectionHeader(title = "Personal Records") }
+            item { SectionHeader(title = "Personal Records", subtitle = "Tap any PR to watch form simulation") }
             items(prs.sortedByDescending { it.maxWeightKg }) { pr ->
-                RobaCard {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column {
+                RobaCard(
+                    onClick = {
+                        modalExercise = CatalogData.exercises.firstOrNull {
+                            it.name.equals(pr.exerciseName, ignoreCase = true)
+                        } ?: ExerciseDefinition(
+                            name = pr.exerciseName,
+                            muscleGroup = "Strength",
+                            equipment = "Gym",
+                            difficulty = "PR",
+                            instructions = "Control the eccentric and drive powerfully on every rep.",
+                            alternative = "Bodyweight regression"
+                        )
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(pr.exerciseName, style = MaterialTheme.typography.titleMedium)
                             Text(pr.dateKey, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text("${pr.maxWeightKg.toInt()} kg × ${pr.reps}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("${pr.maxWeightKg.toInt()} kg × ${pr.reps}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Rounded.PlayCircle, contentDescription = "Watch form simulation", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        }
                     }
                 }
             }
@@ -563,5 +745,12 @@ private fun HistoryAndPrsTab(workouts: List<WorkoutSession>, prs: List<PersonalR
                 }
             }
         }
+    }
+
+    modalExercise?.let { ex ->
+        ExerciseSimulationModal(
+            exercise = ex,
+            onDismiss = { modalExercise = null }
+        )
     }
 }

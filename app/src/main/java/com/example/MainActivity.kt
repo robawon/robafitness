@@ -67,9 +67,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.RobaAiService
+import com.example.core.LocalSession
 import com.example.core.ThemePreferences
 import com.example.core.configureAppCheck
+import com.example.core.onGoogleSignInClicked
 import com.example.core.signOutUser
+import com.example.data.LocalRobaStore
 import com.example.data.RobaRepository
 import com.example.data.UiState
 import com.google.firebase.auth.FirebaseAuth
@@ -104,12 +107,16 @@ class MainActivity : ComponentActivity() {
             val prefs = remember(applicationContext) { ThemePreferences(applicationContext) }
             val darkTheme by prefs.darkThemeEnabled.collectAsStateWithLifecycle(initialValue = true)
             val affordableMode by prefs.affordableModeEnabled.collectAsStateWithLifecycle(initialValue = true)
+            val localSession by prefs.localSession.collectAsStateWithLifecycle(initialValue = LocalSession())
             val scope = rememberCoroutineScope()
 
             RobaFitnessTheme(darkTheme = darkTheme) {
                 RobaAppRoot(
                     darkTheme = darkTheme,
                     affordableMode = affordableMode,
+                    localSession = localSession,
+                    onSaveLocalSession = { name, email -> scope.launch { prefs.saveLocalSession(name, email) } },
+                    onClearLocalSession = { scope.launch { prefs.clearLocalSession() } },
                     onToggleDarkTheme = { enabled -> scope.launch { prefs.setDarkTheme(enabled) } },
                     onToggleAffordableMode = { enabled -> scope.launch { prefs.setAffordableMode(enabled) } }
                 )
@@ -122,6 +129,9 @@ class MainActivity : ComponentActivity() {
 private fun RobaAppRoot(
     darkTheme: Boolean,
     affordableMode: Boolean,
+    localSession: LocalSession,
+    onSaveLocalSession: (String, String) -> Unit,
+    onClearLocalSession: () -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
     onToggleAffordableMode: (Boolean) -> Unit
 ) {
@@ -136,17 +146,45 @@ private fun RobaAppRoot(
     }
     val user = currentUser
 
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = auth.currentUser })
-    } else {
-        key(user.uid) {
-            AuthenticatedRobaApp(
-                currentUserId = user.uid,
-                userDisplayName = user.displayName ?: "Athlete",
-                darkTheme = darkTheme,
-                affordableMode = affordableMode,
-                onToggleDarkTheme = onToggleDarkTheme,
-                onToggleAffordableMode = onToggleAffordableMode
+    when {
+        user != null -> {
+            key("cloud_${user.uid}") {
+                AuthenticatedRobaApp(
+                    currentUserId = user.uid,
+                    userDisplayName = user.displayName ?: "Athlete",
+                    accountEmail = user.email.orEmpty(),
+                    isCloudSynced = true,
+                    darkTheme = darkTheme,
+                    affordableMode = affordableMode,
+                    onToggleDarkTheme = onToggleDarkTheme,
+                    onToggleAffordableMode = onToggleAffordableMode,
+                    onLocalSignOut = onClearLocalSession,
+                    onGoogleConnected = { currentUser = auth.currentUser }
+                )
+            }
+        }
+        localSession.active -> {
+            key("local_${localSession.id}") {
+                AuthenticatedRobaApp(
+                    currentUserId = localSession.id,
+                    userDisplayName = localSession.displayName.ifBlank { "Athlete" },
+                    accountEmail = localSession.email,
+                    isCloudSynced = false,
+                    darkTheme = darkTheme,
+                    affordableMode = affordableMode,
+                    onToggleDarkTheme = onToggleDarkTheme,
+                    onToggleAffordableMode = onToggleAffordableMode,
+                    onLocalSignOut = onClearLocalSession,
+                    onGoogleConnected = { currentUser = auth.currentUser }
+                )
+            }
+        }
+        else -> {
+            AuthScreen(
+                defaultName = localSession.displayName,
+                defaultEmail = localSession.email,
+                onLocalAuthSuccess = onSaveLocalSession,
+                onGoogleAuthSuccess = { currentUser = auth.currentUser }
             )
         }
     }
@@ -164,23 +202,31 @@ private data class BottomTab(
 private fun AuthenticatedRobaApp(
     currentUserId: String,
     userDisplayName: String,
+    accountEmail: String,
+    isCloudSynced: Boolean,
     darkTheme: Boolean,
     affordableMode: Boolean,
     onToggleDarkTheme: (Boolean) -> Unit,
-    onToggleAffordableMode: (Boolean) -> Unit
+    onToggleAffordableMode: (Boolean) -> Unit,
+    onLocalSignOut: () -> Unit,
+    onGoogleConnected: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val vm: RobaViewModel = viewModel(
-        key = currentUserId,
+        key = "${if (isCloudSynced) "cloud" else "local"}_$currentUserId",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val dbId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(dbId)
-                RobaViewModel(RobaRepository(db), RobaAiService(), currentUserId)
+                val dataSource = if (isCloudSynced) {
+                    val dbId = app.getString(R.string.firestore_database_id)
+                    RobaRepository(FirebaseFirestore.getInstance(dbId))
+                } else {
+                    LocalRobaStore(app, currentUserId)
+                }
+                RobaViewModel(dataSource, RobaAiService(), currentUserId)
             }
         }
     )
@@ -207,6 +253,7 @@ private fun AuthenticatedRobaApp(
     val coachLoading by vm.aiCoachLoading.collectAsStateWithLifecycle()
     val streamingReply by vm.aiStreamingReply.collectAsStateWithLifecycle()
     val aiError by vm.aiError.collectAsStateWithLifecycle()
+    val lastFailedCoachMessage by vm.lastFailedCoachMessage.collectAsStateWithLifecycle()
     val foodAnalysisState by vm.foodAnalysisState.collectAsStateWithLifecycle()
     val mealPlanGenState by vm.mealPlanGenState.collectAsStateWithLifecycle()
     val progressReportState by vm.progressReportState.collectAsStateWithLifecycle()
@@ -236,6 +283,16 @@ private fun AuthenticatedRobaApp(
     val isSavingProfile by vm.isSavingProfile.collectAsStateWithLifecycle()
     val profileSaveError by vm.profileSaveError.collectAsStateWithLifecycle()
     var bypassProfileError by remember { mutableStateOf(false) }
+    var isConnectingGoogle by remember { mutableStateOf(false) }
+    var googleConnectError by remember { mutableStateOf<String?>(null) }
+
+    val performSignOut: () -> Unit = {
+        if (isCloudSynced) {
+            signOutUser(credentialManager, scope, onComplete = onLocalSignOut)
+        } else {
+            onLocalSignOut()
+        }
+    }
 
     val loadedProfile = (profileState as? UiState.Success)?.data
     if (profileState is UiState.Loading) {
@@ -250,12 +307,12 @@ private fun AuthenticatedRobaApp(
                 CircularProgressIndicator()
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    text = "Syncing your RobaFitness profile...",
+                    text = if (isCloudSynced) "Syncing your RobaFitness profile..." else "Loading your local profile...",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(12.dp))
-                TextButton(onClick = { signOutUser(credentialManager, scope) }) {
+                TextButton(onClick = performSignOut) {
                     Text("Sign out")
                 }
             }
@@ -300,7 +357,7 @@ private fun AuthenticatedRobaApp(
                 ) {
                     Text("Continue to App")
                 }
-                TextButton(onClick = { signOutUser(credentialManager, scope) }) {
+                TextButton(onClick = performSignOut) {
                     Text("Sign out")
                 }
             }
@@ -320,7 +377,7 @@ private fun AuthenticatedRobaApp(
                 vm.saveProfile(prof, isNew) { editingProfile = false }
             },
             onCancel = if (editingProfile) ({ editingProfile = false }) else null,
-            onSignOut = { signOutUser(credentialManager, scope) }
+            onSignOut = performSignOut
         )
         return
     }
@@ -433,7 +490,10 @@ private fun AuthenticatedRobaApp(
                     streamingReply = streamingReply,
                     isLoading = coachLoading,
                     errorMessage = aiError,
+                    canRetry = lastFailedCoachMessage != null,
                     onSendMessage = vm::sendCoachMessage,
+                    onRetryLastMessage = vm::retryLastCoachMessage,
+                    onClearChat = vm::clearAiChat,
                     onDismissError = vm::clearAiError
                 )
                 "nutrition" -> NutritionScreen(
@@ -491,6 +551,7 @@ private fun AuthenticatedRobaApp(
                     challenges = publicChallenges,
                     progressList = challengeProgress,
                     posts = publicPosts,
+                    isCloudSynced = isCloudSynced,
                     onCreateChallenge = vm::createChallenge,
                     onJoinOrCheckIn = vm::joinOrCheckInChallenge,
                     onSharePost = vm::shareAchievement
@@ -500,6 +561,33 @@ private fun AuthenticatedRobaApp(
                     darkTheme = darkTheme,
                     affordableMode = affordableMode,
                     reminders = reminders,
+                    isCloudSynced = isCloudSynced,
+                    accountEmail = accountEmail,
+                    isConnectingGoogle = isConnectingGoogle,
+                    googleConnectError = googleConnectError,
+                    onConnectGoogle = if (!isCloudSynced) {
+                        {
+                            googleConnectError = null
+                            isConnectingGoogle = true
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = credentialManager,
+                                scope = scope,
+                                onAuthSuccess = {
+                                    isConnectingGoogle = false
+                                    onGoogleConnected()
+                                },
+                                onAuthError = { msg ->
+                                    isConnectingGoogle = false
+                                    googleConnectError = msg
+                                },
+                                onAuthCancelled = { msg ->
+                                    isConnectingGoogle = false
+                                    googleConnectError = msg
+                                }
+                            )
+                        }
+                    } else null,
                     onToggleTheme = onToggleDarkTheme,
                     onToggleAffordable = onToggleAffordableMode,
                     onEditProfile = { editingProfile = true },
@@ -511,9 +599,7 @@ private fun AuthenticatedRobaApp(
                         vm.createReminder("Sleep Wind-Down", "SLEEP", "22:30")
                         vm.createReminder("Weekly Progress Check-In", "PROGRESS", "Sun 09:00")
                     },
-                    onSignOut = {
-                        signOutUser(credentialManager, scope)
-                    }
+                    onSignOut = performSignOut
                 )
             }
         }

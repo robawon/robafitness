@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -24,7 +25,9 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.ShowChart
@@ -39,6 +42,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +59,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.FitnessCalculator
+import com.example.data.CatalogData
+import com.example.data.ExerciseDefinition
 import com.example.data.FoodLog
 import com.example.data.HydrationLog
 import com.example.data.PersonalRecord
@@ -59,11 +68,13 @@ import com.example.data.RecoveryLog
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.WorkoutSession
+import com.example.ui.components.ExerciseSimulationModal
 import com.example.ui.components.MiniBarChart
 import com.example.ui.components.PillBadge
 import com.example.ui.components.RingGauge
 import com.example.ui.components.RobaCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.resolveExerciseSimMeta
 import com.example.ui.theme.CalorieOrange
 import com.example.ui.theme.HydrationCyan
 import com.example.ui.theme.ProteinGreen
@@ -94,8 +105,38 @@ fun DashboardScreen(
     val weekKeys = FitnessCalculator.recentDateKeys(7)
     val weeklyCounts = weekKeys.map { dk -> workouts.count { it.dateKey == dk }.toFloat() }
     val weeklyLabels = weekKeys.map { FitnessCalculator.shortDayLabel(it) }
+    val workoutsThisWeek = workouts.count { it.dateKey in weekKeys }
+    val doneToday = workouts.any { it.dateKey == today }
+    val workoutDates = remember(workouts) { workouts.map { it.dateKey }.toSet() }
+    val streakDays = remember(workoutDates, weekKeys) {
+        weekKeys.reversed().takeWhile { it in workoutDates }.size
+    }
     val latestRecovery = recoveryLogs.maxByOrNull { it.dateKey }
+    val readinessScore = remember(latestRecovery) {
+        if (latestRecovery == null) null
+        else {
+            val sleepPts = ((latestRecovery.sleepHours / 8.0) * 45.0).coerceIn(0.0, 45.0)
+            val qualPts = (latestRecovery.sleepQuality / 5.0) * 20.0
+            val sorePts = ((6 - latestRecovery.sorenessLevel).coerceIn(1L, 5L) / 5.0) * 20.0
+            val fatPts = ((6 - latestRecovery.fatigueLevel).coerceIn(1L, 5L) / 5.0) * 15.0
+            (sleepPts + qualPts + sorePts + fatPts).toInt().coerceIn(20, 100)
+        }
+    }
     val firstName = profile?.fullName?.split(" ")?.firstOrNull()?.ifBlank { "Athlete" } ?: "Athlete"
+    var previewExercise by remember { mutableStateOf<ExerciseDefinition?>(null) }
+    val demoHighlights = remember {
+        listOf(
+            "Barbell Back Squat",
+            "Push-Ups",
+            "Pull-Ups",
+            "Romanian Deadlift",
+            "Overhead Dumbbell Press",
+            "Plank Hold",
+            "Mountain Climbers",
+            "Cat-Cow Spinal Flow"
+        ).mapNotNull { target -> CatalogData.exercises.firstOrNull { it.name == target } }
+    }
+    val calPct = if (targetCal > 0) ((todayCal * 100) / targetCal).coerceIn(0, 999) else 0
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -140,11 +181,31 @@ fun DashboardScreen(
                             text = profile?.goal?.uppercase() ?: "GENERAL FITNESS",
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Text(
-                            text = "${profile?.city ?: "Addis Ababa"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFC5CDD9)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (streakDays > 0) {
+                                Surface(
+                                    color = Color(0xBB14191F),
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = CalorieOrange, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(3.dp))
+                                        Text("${streakDays}d streak", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                                    }
+                                }
+                            }
+                            Text(
+                                text = profile?.city ?: "Addis Ababa",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFC5CDD9)
+                            )
+                        }
                     }
                     Column {
                         Text(
@@ -153,7 +214,12 @@ fun DashboardScreen(
                             color = Color.White
                         )
                         Text(
-                            text = "Train Smarter. Eat Better. Live Stronger.",
+                            text = when {
+                                readinessScore != null && readinessScore >= 80 -> "Readiness $readinessScore% — Prime day to push!"
+                                readinessScore != null && readinessScore >= 55 -> "Readiness $readinessScore% — Moderate steady session."
+                                readinessScore != null -> "Readiness $readinessScore% — Focus on mobility & recovery."
+                                else -> "Train Smarter. Eat Better. Live Stronger."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFFBAC3D0)
                         )
@@ -167,7 +233,7 @@ fun DashboardScreen(
             RobaCard {
                 SectionHeader(
                     title = "Today's Targets",
-                    subtitle = "$todayCal kcal logged • ${(targetCal - todayCal).coerceAtLeast(0)} left"
+                    subtitle = "$calPct% calories • ${(targetCal - todayCal).coerceAtLeast(0)} left"
                 )
                 Spacer(Modifier.height(14.dp))
                 Row(
@@ -252,15 +318,61 @@ fun DashboardScreen(
                         }
                         Spacer(Modifier.width(12.dp))
                         Column {
-                            Text("Today's Training", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Today's Training", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                PillBadge(
+                                    text = if (doneToday) "DONE" else "READY",
+                                    color = if (doneToday) ProteinGreen else MaterialTheme.colorScheme.primary
+                                )
+                            }
                             Text(
-                                "${profile?.workoutLocation ?: "Gym"} • ${profile?.workoutDurationMin ?: 45} min • Warm-up ready",
+                                "${profile?.workoutLocation ?: "Gym"} • ${profile?.workoutDurationMin ?: 45} min • $workoutsThisWeek logged this week",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                     Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Open workouts")
+                }
+            }
+        }
+
+        // Form Demo Quick-Play Carousel
+        item {
+            SectionHeader(
+                title = "Exercise Video Simulations",
+                subtitle = "Tap any move for live animated form demo"
+            )
+            Spacer(Modifier.height(8.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(demoHighlights, key = { it.name }) { ex ->
+                    val simMeta = remember(ex.name) { resolveExerciseSimMeta(ex.name, ex.muscleGroup) }
+                    RobaCard(
+                        onClick = { previewExercise = ex },
+                        modifier = Modifier.width(164.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PillBadge(ex.muscleGroup, MaterialTheme.colorScheme.primary)
+                            Icon(
+                                Icons.Rounded.PlayCircle,
+                                contentDescription = "Play ${ex.name} simulation",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(ex.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(
+                            "${ex.defaultSets}×${ex.defaultReps} • Tempo ${simMeta.tempoLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -370,6 +482,17 @@ fun DashboardScreen(
         }
 
         item { Spacer(Modifier.height(16.dp)) }
+    }
+
+    previewExercise?.let { ex ->
+        ExerciseSimulationModal(
+            exercise = ex,
+            onDismiss = { previewExercise = null },
+            onStartExercise = {
+                previewExercise = null
+                onNavigate("workouts")
+            }
+        )
     }
 }
 

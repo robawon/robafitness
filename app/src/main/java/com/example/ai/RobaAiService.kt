@@ -186,27 +186,66 @@ class RobaAiService {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
+    private fun sanitizeChatHistory(history: List<AiMessage>): List<Content> {
+        val raw = history
+            .filter { it.content.isNotBlank() }
+            .takeLast(12)
+        // Gemini requires: (1) first turn must be "user", (2) strict alternation user <-> model,
+        // (3) chat history passed to startChat() before sendMessageStream() must end with "model" (or be empty).
+        val merged = mutableListOf<Pair<String, String>>()
+        for (msg in raw) {
+            val geminiRole = if (msg.role.equals("USER", ignoreCase = true)) "user" else "model"
+            val text = msg.content.trim()
+            if (merged.isEmpty()) {
+                if (geminiRole == "user") merged.add(geminiRole to text)
+            } else if (merged.last().first == geminiRole) {
+                val prev = merged.removeAt(merged.lastIndex)
+                merged.add(geminiRole to "${prev.second}\n\n$text")
+            } else {
+                merged.add(geminiRole to text)
+            }
+        }
+        while (merged.isNotEmpty() && merged.last().first == "user") {
+            merged.removeAt(merged.lastIndex)
+        }
+        return merged.map { (role, text) ->
+            content(role) { text(text) }
+        }
+    }
+
+    private fun mapAiError(e: Exception): String {
+        val msg = e.message.orEmpty()
+        val lower = msg.lowercase()
+        return when {
+            "app check" in lower || "attestation" in lower || "403" in lower ->
+                "AI verification failed (App Check / HTTP 403). Please check internet access and try again."
+            "429" in lower || "quota" in lower || "resource exhausted" in lower || "resource_exhausted" in lower ->
+                "AI coach is temporarily busy (rate limit). Please wait a moment and tap Retry."
+            "unable to resolve host" in lower || "network" in lower || "failed to connect" in lower || "unknownhost" in lower ->
+                "No internet connection detected. Reconnect and tap Retry."
+            "400" in lower || "invalid" in lower ->
+                "The conversation state became invalid. Tap Clear Chat or Retry to start fresh."
+            "timeout" in lower || "deadline" in lower ->
+                "Coach request timed out. Please tap Retry."
+            msg.isNotBlank() -> msg
+            else -> "RobaCoach could not respond right now. Please try again."
+        }
+    }
+
     suspend fun streamCoachReply(
         userMessage: String,
         history: List<AiMessage>,
         profileContext: String,
         onPartial: (String) -> Unit
     ): Result<String> = try {
-        val chatHistory = mutableListOf<Content>()
-        history.takeLast(12).forEach { msg ->
-            chatHistory.add(
-                content(if (msg.role == "USER") "user" else "model") {
-                    text(msg.content)
-                }
-            )
-        }
-        val contextualPrompt = if (history.isEmpty()) {
+        val chatHistory = sanitizeChatHistory(history)
+        val contextualPrompt = if (chatHistory.isEmpty()) {
             "Athlete profile context:\n$profileContext\n\nUser question:\n$userMessage"
         } else {
             "[Updated context: $profileContext]\n\n$userMessage"
         }
         val full = runWithFallback(primaryCoach, fallbackCoach) { model ->
-            val chat = model.startChat(history = chatHistory.toList())
+            val chat = model.startChat(history = chatHistory)
             val sb = StringBuilder()
             chat.sendMessageStream(contextualPrompt).collect { chunk ->
                 val delta = chunk.text
@@ -218,18 +257,18 @@ class RobaAiService {
             sb.toString()
         }
         if (full.isBlank()) {
-            Result.failure(IllegalStateException("RobaCoach returned an empty response."))
+            Result.failure(IllegalStateException("RobaCoach returned an empty response. Please tap Retry."))
         } else {
             Result.success(full)
         }
     } catch (e: TimeoutCancellationException) {
         Log.e(TAG, "Coach generation timed out", e)
-        Result.failure(IllegalStateException("Coach request timed out. Please try again."))
+        Result.failure(IllegalStateException("Coach request timed out. Please tap Retry."))
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         Log.e(TAG, "Coach generation failed", e)
-        Result.failure(e)
+        Result.failure(IllegalStateException(mapAiError(e), e))
     }
 
     suspend fun generateQuickInsight(

@@ -24,7 +24,7 @@ import com.example.data.MealPlan
 import com.example.data.PersonalRecord
 import com.example.data.RecoveryLog
 import com.example.data.ReminderSetting
-import com.example.data.RobaRepository
+import com.example.data.RobaDataSource
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.WorkoutSession
@@ -67,7 +67,7 @@ data class PostWorkoutSummary(
 )
 
 class RobaViewModel(
-    private val repository: RobaRepository,
+    private val repository: RobaDataSource,
     private val aiService: RobaAiService,
     val currentUserId: String
 ) : ViewModel() {
@@ -574,6 +574,9 @@ class RobaViewModel(
     private val _aiError = MutableStateFlow<String?>(null)
     val aiError: StateFlow<String?> = _aiError.asStateFlow()
 
+    private val _lastFailedCoachMessage = MutableStateFlow<String?>(null)
+    val lastFailedCoachMessage: StateFlow<String?> = _lastFailedCoachMessage.asStateFlow()
+
     private val _foodAnalysisState = MutableStateFlow<UiState<FoodEstimateResult>?>(null)
     val foodAnalysisState: StateFlow<UiState<FoodEstimateResult>?> = _foodAnalysisState.asStateFlow()
 
@@ -604,31 +607,69 @@ class RobaViewModel(
         )
     }
 
+    private fun sortedAiHistory(): List<AiMessage> =
+        (aiMessagesState.value as? UiState.Success)?.data.orEmpty()
+            .sortedWith(compareBy({ it.createdAt?.seconds ?: 0L }, { it.createdAt?.nanoseconds ?: 0 }))
+
     fun sendCoachMessage(text: String) {
+        sendCoachMessageInternal(text = text, saveUserMessage = true)
+    }
+
+    fun retryLastCoachMessage() {
+        val last = _lastFailedCoachMessage.value ?: return
+        sendCoachMessageInternal(text = last, saveUserMessage = false)
+    }
+
+    private fun sendCoachMessageInternal(text: String, saveUserMessage: Boolean) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || _aiCoachLoading.value) return
-        val history = (aiMessagesState.value as? UiState.Success)?.data.orEmpty()
-            .sortedBy { it.createdAt?.seconds ?: 0L }
+        val historySnapshot = sortedAiHistory()
         _aiError.value = null
+        _lastFailedCoachMessage.value = null
         _aiCoachLoading.value = true
         _aiStreamingReply.value = ""
 
         viewModelScope.launch {
-            repository.addAiMessage("USER", trimmed)
-            val result = aiService.streamCoachReply(
-                userMessage = trimmed,
-                history = history,
-                profileContext = currentProfileContext(),
-                onPartial = { partial -> _aiStreamingReply.value = partial }
-            )
-            result.onSuccess { reply ->
+            try {
+                if (saveUserMessage) {
+                    repository.addAiMessage("USER", trimmed)
+                }
+                val result = aiService.streamCoachReply(
+                    userMessage = trimmed,
+                    history = historySnapshot,
+                    profileContext = currentProfileContext(),
+                    onPartial = { partial -> _aiStreamingReply.value = partial }
+                )
+                result.onSuccess { reply ->
+                    _aiStreamingReply.value = null
+                    _lastFailedCoachMessage.value = null
+                    repository.addAiMessage("COACH", reply)
+                }.onFailure { err ->
+                    _aiStreamingReply.value = null
+                    _lastFailedCoachMessage.value = trimmed
+                    _aiError.value = err.localizedMessage ?: "RobaCoach could not respond right now."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("RobaVM", "Unexpected coach error", e)
+                _lastFailedCoachMessage.value = trimmed
+                _aiError.value = e.localizedMessage ?: "RobaCoach encountered an unexpected error."
+            } finally {
                 _aiStreamingReply.value = null
-                repository.addAiMessage("COACH", reply)
-            }.onFailure { err ->
-                _aiStreamingReply.value = null
-                _aiError.value = err.localizedMessage ?: "RobaCoach could not respond right now."
+                _aiCoachLoading.value = false
             }
-            _aiCoachLoading.value = false
+        }
+    }
+
+    fun clearAiChat() {
+        if (_aiCoachLoading.value) return
+        _aiError.value = null
+        _lastFailedCoachMessage.value = null
+        viewModelScope.launch {
+            repository.clearAiMessages(currentUserId)
+                .onSuccess { showToast("Coach conversation cleared") }
+                .onFailure { showToast("Could not clear chat: ${it.localizedMessage}") }
         }
     }
 
