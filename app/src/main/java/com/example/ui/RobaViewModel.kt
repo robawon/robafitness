@@ -571,6 +571,11 @@ class RobaViewModel(
     private val _aiStreamingReply = MutableStateFlow<String?>(null)
     val aiStreamingReply: StateFlow<String?> = _aiStreamingReply.asStateFlow()
 
+    private fun newCoachSessionId(): String = "s_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(8)}"
+
+    private val _activeCoachSessionId = MutableStateFlow(newCoachSessionId())
+    val activeCoachSessionId: StateFlow<String> = _activeCoachSessionId.asStateFlow()
+
     private val _aiError = MutableStateFlow<String?>(null)
     val aiError: StateFlow<String?> = _aiError.asStateFlow()
 
@@ -588,6 +593,39 @@ class RobaViewModel(
 
     private val _dashboardInsightState = MutableStateFlow<UiState<String>?>(null)
     val dashboardInsightState: StateFlow<UiState<String>?> = _dashboardInsightState.asStateFlow()
+
+    fun startNewCoachSession() {
+        if (_aiCoachLoading.value) return
+        _activeCoachSessionId.value = newCoachSessionId()
+        _aiError.value = null
+        _lastFailedCoachMessage.value = null
+        _aiStreamingReply.value = null
+    }
+
+    fun selectCoachSession(sessionId: String) {
+        if (_aiCoachLoading.value) return
+        _activeCoachSessionId.value = sessionId
+        _aiError.value = null
+        _lastFailedCoachMessage.value = null
+        _aiStreamingReply.value = null
+    }
+
+    fun deleteCoachSession(sessionId: String) {
+        if (_aiCoachLoading.value) return
+        val wasActive = _activeCoachSessionId.value == sessionId
+        viewModelScope.launch {
+            repository.deleteAiSession(currentUserId, sessionId)
+                .onSuccess {
+                    if (wasActive) {
+                        _activeCoachSessionId.value = newCoachSessionId()
+                        _aiError.value = null
+                        _lastFailedCoachMessage.value = null
+                    }
+                    showToast("Conversation deleted")
+                }
+                .onFailure { showToast("Could not delete conversation: ${it.localizedMessage}") }
+        }
+    }
 
     private fun currentProfileContext(): String {
         val today = FitnessCalculator.todayKey()
@@ -607,8 +645,9 @@ class RobaViewModel(
         )
     }
 
-    private fun sortedAiHistory(): List<AiMessage> =
+    private fun sortedAiHistory(sessionId: String): List<AiMessage> =
         (aiMessagesState.value as? UiState.Success)?.data.orEmpty()
+            .filter { it.sessionId.ifBlank { "legacy" } == sessionId }
             .sortedWith(compareBy({ it.createdAt?.seconds ?: 0L }, { it.createdAt?.nanoseconds ?: 0 }))
 
     fun sendCoachMessage(text: String) {
@@ -623,7 +662,8 @@ class RobaViewModel(
     private fun sendCoachMessageInternal(text: String, saveUserMessage: Boolean) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || _aiCoachLoading.value) return
-        val historySnapshot = sortedAiHistory()
+        val sessionId = _activeCoachSessionId.value
+        val historySnapshot = sortedAiHistory(sessionId)
         _aiError.value = null
         _lastFailedCoachMessage.value = null
         _aiCoachLoading.value = true
@@ -632,7 +672,7 @@ class RobaViewModel(
         viewModelScope.launch {
             try {
                 if (saveUserMessage) {
-                    repository.addAiMessage("USER", trimmed)
+                    repository.addAiMessage("USER", trimmed, sessionId)
                 }
                 val result = aiService.streamCoachReply(
                     userMessage = trimmed,
@@ -643,7 +683,7 @@ class RobaViewModel(
                 result.onSuccess { reply ->
                     _aiStreamingReply.value = null
                     _lastFailedCoachMessage.value = null
-                    repository.addAiMessage("COACH", reply)
+                    repository.addAiMessage("COACH", reply, sessionId)
                 }.onFailure { err ->
                     _aiStreamingReply.value = null
                     _lastFailedCoachMessage.value = trimmed
@@ -668,8 +708,11 @@ class RobaViewModel(
         _lastFailedCoachMessage.value = null
         viewModelScope.launch {
             repository.clearAiMessages(currentUserId)
-                .onSuccess { showToast("Coach conversation cleared") }
-                .onFailure { showToast("Could not clear chat: ${it.localizedMessage}") }
+                .onSuccess {
+                    _activeCoachSessionId.value = newCoachSessionId()
+                    showToast("All coach history cleared")
+                }
+                .onFailure { showToast("Could not clear history: ${it.localizedMessage}") }
         }
     }
 

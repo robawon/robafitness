@@ -224,10 +224,25 @@ class LocalRobaStore(
         return persist()
     }
 
-    override suspend fun addAiMessage(role: String, content: String): Result<Unit> {
+    override suspend fun addAiMessage(role: String, content: String, sessionId: String): Result<Unit> {
         val now = nowTs()
-        val saved = AiMessage(id = newId(), userId = localUserId, role = role, content = content, createdAt = now, updatedAt = now)
+        val saved = AiMessage(
+            id = newId(),
+            userId = localUserId,
+            sessionId = sessionId.trim().take(80),
+            role = role,
+            content = content,
+            createdAt = now,
+            updatedAt = now
+        )
         _aiMessages.value = _aiMessages.value + saved
+        return persist()
+    }
+
+    override suspend fun deleteAiSession(uid: String, sessionId: String): Result<Unit> {
+        _aiMessages.value = _aiMessages.value.filterNot {
+            it.sessionId.ifBlank { "legacy" } == sessionId
+        }
         return persist()
     }
 
@@ -446,14 +461,17 @@ class LocalRobaStore(
     )
 
     private fun aiMsgToJson(m: AiMessage) = JSONObject().apply {
-        put("id", m.id); put("userId", m.userId); put("role", m.role); put("content", m.content)
+        put("id", m.id); put("userId", m.userId); put("sessionId", m.sessionId)
+        put("role", m.role); put("content", m.content)
         put("createdAtSec", m.createdAt?.seconds ?: 0L)
         put("createdAtNano", m.createdAt?.nanoseconds ?: 0)
         put("updatedAtSec", m.updatedAt?.seconds ?: 0L)
     }
 
     private fun jsonToAiMsg(j: JSONObject) = AiMessage(
-        id = j.optString("id"), userId = j.optString("userId"), role = j.optString("role", "USER"),
+        id = j.optString("id"), userId = j.optString("userId"),
+        sessionId = j.optString("sessionId", ""),
+        role = j.optString("role", "USER"),
         content = j.optString("content"),
         createdAt = j.optLong("createdAtSec").let { sec ->
             if (sec > 0L) Timestamp(sec, j.optInt("createdAtNano", 0)) else null

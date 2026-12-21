@@ -172,10 +172,20 @@ data class RecoveryLog(
 data class AiMessage(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val sessionId: String = "",
     val role: String = "USER",
     val content: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class AiChatSession(
+    val sessionId: String,
+    val title: String,
+    val preview: String,
+    val messageCount: Int,
+    val lastUpdatedSeconds: Long,
+    val lastUpdatedNanos: Int
 )
 
 @Keep

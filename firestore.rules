@@ -183,6 +183,7 @@ service cloud.firestore {
       return data.userId is string && data.userId == userId &&
         data.role in ['USER', 'COACH'] &&
         data.content is string && data.content.size() >= 1 && data.content.size() <= 8000 &&
+        isOptString(data, 'sessionId', 80) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -384,7 +385,7 @@ service cloud.firestore {
         allow list: if isOwner(userId);
         allow create: if isValidId(messageId) && isOwner(userId) &&
           incoming().keys().hasAll(['userId', 'role', 'content', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['userId', 'role', 'content', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'sessionId', 'role', 'content', 'createdAt', 'updatedAt']) &&
           isValidAiMessage(incoming(), userId);
         allow update: if false;
         allow delete: if isValidId(messageId) && isOwner(userId);

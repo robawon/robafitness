@@ -37,7 +37,8 @@ interface RobaDataSource {
     suspend fun deleteGroceryItem(itemId: String): Result<Unit>
     suspend fun addMeasurement(m: BodyMeasurement): Result<Unit>
     suspend fun addRecoveryLog(r: RecoveryLog): Result<Unit>
-    suspend fun addAiMessage(role: String, content: String): Result<Unit>
+    suspend fun addAiMessage(role: String, content: String, sessionId: String = ""): Result<Unit>
+    suspend fun deleteAiSession(uid: String, sessionId: String): Result<Unit>
     suspend fun clearAiMessages(uid: String): Result<Unit>
     suspend fun addCustomLocalFood(food: CustomLocalFood): Result<Unit>
     suspend fun saveReminder(reminder: ReminderSetting, idOverride: String? = null): Result<Unit>

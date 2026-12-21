@@ -535,27 +535,53 @@ class RobaRepository(
         }
     }
 
-    override suspend fun addAiMessage(role: String, content: String): Result<Unit> {
+    override suspend fun addAiMessage(role: String, content: String, sessionId: String): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/ai_messages"
         return try {
             val uid = requireUserId()
             val ref = userDoc(uid).collection("ai_messages").document()
             path = ref.path
             val safeRole = if (role == "USER") "USER" else "COACH"
-            ref.set(
-                mapOf(
-                    "userId" to uid,
-                    "role" to safeRole,
-                    "content" to content.trim().take(8000).ifEmpty { "..." },
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "role" to safeRole,
+                "content" to content.trim().take(8000).ifEmpty { "..." },
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val safeSessionId = sessionId.trim().take(80)
+            if (safeSessionId.isNotEmpty()) {
+                payload["sessionId"] = safeSessionId
+            }
+            ref.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteAiSession(uid: String, sessionId: String): Result<Unit> {
+        val path = "users/$uid/ai_messages"
+        return try {
+            val activeUid = requireUserId()
+            val docs = userDoc(activeUid).collection("ai_messages").get().await().documents
+                .filter { doc ->
+                    val raw = doc.getString("sessionId").orEmpty()
+                    raw.ifBlank { "legacy" } == sessionId
+                }
+            docs.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

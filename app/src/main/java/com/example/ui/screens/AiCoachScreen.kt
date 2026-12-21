@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,19 +23,29 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,26 +55,70 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.AiChatSession
 import com.example.data.AiMessage
 import com.example.ui.components.EstimateBanner
+import com.example.ui.components.PillBadge
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiCoachScreen(
     messages: List<AiMessage>,
+    activeSessionId: String,
     streamingReply: String?,
     isLoading: Boolean,
     errorMessage: String?,
     canRetry: Boolean = false,
     onSendMessage: (String) -> Unit,
     onRetryLastMessage: () -> Unit = {},
+    onNewChat: () -> Unit = {},
+    onSelectSession: (String) -> Unit = {},
+    onDeleteSession: (String) -> Unit = {},
     onClearChat: () -> Unit = {},
     onDismissError: () -> Unit
 ) {
     var input by remember { mutableStateOf("") }
-    val sorted = remember(messages) {
+    var showHistorySheet by remember { mutableStateOf(false) }
+
+    val sortedAll = remember(messages) {
         messages.sortedWith(compareBy({ it.createdAt?.seconds ?: 0L }, { it.createdAt?.nanoseconds ?: 0 }))
+    }
+
+    val sessions = remember(sortedAll) {
+        sortedAll
+            .groupBy { it.sessionId.ifBlank { "legacy" } }
+            .map { (sid, msgs) ->
+                val firstUser = msgs.firstOrNull { it.role == "USER" }?.content?.trim().orEmpty()
+                val lastMsg = msgs.last()
+                val title = when {
+                    sid == "legacy" && firstUser.isBlank() -> "Previous Conversation"
+                    firstUser.isNotBlank() -> firstUser.lineSequence().first().take(48)
+                    else -> "Coach Conversation"
+                }
+                AiChatSession(
+                    sessionId = sid,
+                    title = title,
+                    preview = lastMsg.content.replace('\n', ' ').trim().take(100),
+                    messageCount = msgs.size,
+                    lastUpdatedSeconds = lastMsg.createdAt?.seconds ?: 0L,
+                    lastUpdatedNanos = lastMsg.createdAt?.nanoseconds ?: 0
+                )
+            }
+            .sortedWith(compareByDescending<AiChatSession> { it.lastUpdatedSeconds }.thenByDescending { it.lastUpdatedNanos })
+    }
+
+    val activeMessages = remember(sortedAll, activeSessionId) {
+        sortedAll.filter { it.sessionId.ifBlank { "legacy" } == activeSessionId }
+    }
+    val activeSessionTitle = remember(sessions, activeSessionId) {
+        sessions.firstOrNull { it.sessionId == activeSessionId }?.title
     }
     val listState = rememberLazyListState()
 
@@ -82,8 +138,8 @@ fun AiCoachScreen(
         }
     }
 
-    LaunchedEffect(sorted.size, streamingReply) {
-        val totalItems = sorted.size + if (streamingReply != null) 1 else 0
+    LaunchedEffect(activeSessionId, activeMessages.size, streamingReply) {
+        val totalItems = activeMessages.size + if (streamingReply != null) 1 else 0
         if (totalItems > 0) {
             listState.animateScrollToItem(totalItems - 1)
         }
@@ -94,30 +150,72 @@ fun AiCoachScreen(
             .fillMaxSize()
             .imePadding()
     ) {
+        // Session control bar: current thread + History + New Chat
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(start = 16.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            EstimateBanner(
-                text = "RobaCoach uses Gemini AI for fitness guidance only — not medical diagnosis.",
-                modifier = Modifier.weight(1f)
-            )
-            if (sorted.isNotEmpty()) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = activeSessionTitle ?: "New Conversation",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (activeSessionTitle == null) "Fresh session • auto-saved to history" else "${activeMessages.size} messages in history",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
-                    onClick = onClearChat,
-                    enabled = !isLoading,
-                    modifier = Modifier.testTag("coach_clear_btn")
+                    onClick = { showHistorySheet = true },
+                    modifier = Modifier.testTag("coach_history_btn")
+                ) {
+                    if (sessions.isNotEmpty()) {
+                        BadgedBox(
+                            badge = {
+                                Badge {
+                                    Text(if (sessions.size > 99) "99+" else sessions.size.toString())
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.History,
+                                contentDescription = "View chat history"
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = "View chat history"
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onNewChat,
+                    enabled = !isLoading && (activeMessages.isNotEmpty() || errorMessage != null),
+                    modifier = Modifier.testTag("coach_new_chat_btn")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Clear coach conversation",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        imageVector = Icons.Rounded.AddComment,
+                        contentDescription = "Start new conversation",
+                        tint = if (!isLoading && activeMessages.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         }
+
+        EstimateBanner(
+            text = "RobaCoach uses Gemini AI for fitness guidance only — not medical diagnosis.",
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+        )
 
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
@@ -184,7 +282,7 @@ fun AiCoachScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (sorted.isEmpty() && streamingReply == null) {
+            if (activeMessages.isEmpty() && streamingReply == null) {
                 item {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -204,16 +302,34 @@ fun AiCoachScreen(
                             }
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "Ask me anything about workouts, exercise form, recovery, meal planning with local affordable foods, or adapting your weekly routine.",
+                                "Every visit starts a fresh conversation. Ask me anything about workouts, exercise form, recovery, or affordable local meal plans — your chats are saved automatically in History.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (sessions.isNotEmpty()) {
+                                Spacer(Modifier.height(10.dp))
+                                TextButton(
+                                    onClick = { showHistorySheet = true },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("coach_open_history_inline_btn")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.History,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "Browse ${sessions.size} past ${if (sessions.size == 1) "chat" else "chats"}"
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            items(sorted, key = { it.id.ifBlank { "${it.role}_${it.hashCode()}" } }) { msg ->
+            items(activeMessages, key = { it.id.ifBlank { "${it.role}_${it.hashCode()}" } }) { msg ->
                 CoachBubble(isUser = msg.role == "USER", text = msg.content)
             }
 
@@ -270,6 +386,201 @@ fun AiCoachScreen(
                     .testTag("coach_send_btn")
             ) {
                 Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send message")
+            }
+        }
+    }
+
+    if (showHistorySheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showHistorySheet = false },
+            sheetState = sheetState
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Chat History",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${sessions.size} saved ${if (sessions.size == 1) "conversation" else "conversations"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (sessions.isNotEmpty()) {
+                            TextButton(
+                                onClick = {
+                                    onClearChat()
+                                    showHistorySheet = false
+                                },
+                                enabled = !isLoading,
+                                modifier = Modifier.testTag("coach_clear_all_btn")
+                            ) {
+                                Text("Clear All", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Button(
+                            onClick = {
+                                onNewChat()
+                                showHistorySheet = false
+                            },
+                            enabled = !isLoading,
+                            modifier = Modifier.testTag("history_new_chat_btn")
+                        ) {
+                            Icon(Icons.Rounded.AddComment, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("New")
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(12.dp))
+
+                if (sessions.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 36.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                Icons.Rounded.ChatBubbleOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "No past conversations yet",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Every chat you start is automatically saved here.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 12.dp)
+                    ) {
+                        items(sessions, key = { it.sessionId }) { session ->
+                            val isActive = session.sessionId == activeSessionId
+                            HistorySessionRow(
+                                session = session,
+                                isActive = isActive,
+                                isLoading = isLoading,
+                                onSelect = {
+                                    onSelectSession(session.sessionId)
+                                    showHistorySheet = false
+                                },
+                                onDelete = { onDeleteSession(session.sessionId) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistorySessionRow(
+    session: AiChatSession,
+    isActive: Boolean,
+    isLoading: Boolean,
+    onSelect: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val timeLabel = remember(session.lastUpdatedSeconds) {
+        if (session.lastUpdatedSeconds <= 0L) "Just now"
+        else {
+            val fmt = SimpleDateFormat("MMM d • HH:mm", Locale.getDefault())
+            fmt.format(Date(session.lastUpdatedSeconds * 1000L))
+        }
+    }
+
+    Surface(
+        onClick = onSelect,
+        enabled = !isLoading,
+        color = if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("history_session_${session.sessionId}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = session.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isActive) {
+                        PillBadge("Open", MaterialTheme.colorScheme.primary)
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = session.preview,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "$timeLabel • ${session.messageCount} ${if (session.messageCount == 1) "msg" else "msgs"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            IconButton(
+                onClick = onDelete,
+                enabled = !isLoading,
+                modifier = Modifier.testTag("delete_session_${session.sessionId}")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Delete conversation",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

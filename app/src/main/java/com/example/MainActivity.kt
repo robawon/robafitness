@@ -254,6 +254,7 @@ private fun AuthenticatedRobaApp(
     val streamingReply by vm.aiStreamingReply.collectAsStateWithLifecycle()
     val aiError by vm.aiError.collectAsStateWithLifecycle()
     val lastFailedCoachMessage by vm.lastFailedCoachMessage.collectAsStateWithLifecycle()
+    val activeCoachSessionId by vm.activeCoachSessionId.collectAsStateWithLifecycle()
     val foodAnalysisState by vm.foodAnalysisState.collectAsStateWithLifecycle()
     val mealPlanGenState by vm.mealPlanGenState.collectAsStateWithLifecycle()
     val progressReportState by vm.progressReportState.collectAsStateWithLifecycle()
@@ -270,6 +271,12 @@ private fun AuthenticatedRobaApp(
 
     var currentRoute by remember { mutableStateOf("dashboard") }
     var editingProfile by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentRoute) {
+        if (currentRoute == "coach") {
+            vm.startNewCoachSession()
+        }
+    }
 
     val bottomTabs = listOf(
         BottomTab("dashboard", "Home", Icons.Outlined.Home, Icons.Rounded.Home),
@@ -487,12 +494,16 @@ private fun AuthenticatedRobaApp(
                 )
                 "coach" -> AiCoachScreen(
                     messages = aiMessages,
+                    activeSessionId = activeCoachSessionId,
                     streamingReply = streamingReply,
                     isLoading = coachLoading,
                     errorMessage = aiError,
                     canRetry = lastFailedCoachMessage != null,
                     onSendMessage = vm::sendCoachMessage,
                     onRetryLastMessage = vm::retryLastCoachMessage,
+                    onNewChat = vm::startNewCoachSession,
+                    onSelectSession = vm::selectCoachSession,
+                    onDeleteSession = vm::deleteCoachSession,
                     onClearChat = vm::clearAiChat,
                     onDismissError = vm::clearAiError
                 )
