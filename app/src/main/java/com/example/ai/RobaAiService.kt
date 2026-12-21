@@ -216,15 +216,16 @@ class RobaAiService {
     private fun mapAiError(e: Exception): String {
         val msg = e.message.orEmpty()
         val lower = msg.lowercase()
+        val shortDetail = msg.replace('\n', ' ').trim().take(180)
         return when {
             "app check" in lower || "attestation" in lower || "403" in lower ->
-                "AI verification failed (App Check / HTTP 403). Please check internet access and try again."
+                "HTTP 403: Firebase AI / App Check rejected this request. If running outside the preview emulator, register your Logcat App Check debug token in Firebase Console. Detail: $shortDetail"
             "429" in lower || "quota" in lower || "resource exhausted" in lower || "resource_exhausted" in lower ->
                 "AI coach is temporarily busy (rate limit). Please wait a moment and tap Retry."
             "unable to resolve host" in lower || "network" in lower || "failed to connect" in lower || "unknownhost" in lower ->
                 "No internet connection detected. Reconnect and tap Retry."
             "400" in lower || "invalid" in lower ->
-                "The conversation state became invalid. Tap Clear Chat or Retry to start fresh."
+                "The conversation state became invalid. Tap New Chat or Retry to start fresh."
             "timeout" in lower || "deadline" in lower ->
                 "Coach request timed out. Please tap Retry."
             msg.isNotBlank() -> msg

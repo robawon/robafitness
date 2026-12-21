@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,15 +52,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -67,6 +69,7 @@ import com.example.data.ExerciseDefinition
 import com.example.ui.theme.ElectricGreen
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 enum class ExerciseAnimType {
@@ -218,30 +221,57 @@ fun resolveExerciseSimMeta(name: String, muscleGroup: String = ""): ExerciseSimM
     }
 }
 
+private data class Vec3(val x: Float, val y: Float, val z: Float)
+
 private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
-private fun lerpPt(a: Offset, b: Offset, t: Float): Offset = Offset(lerp(a.x, b.x, t), lerp(a.y, b.y, t))
+private fun lerp3(a: Vec3, b: Vec3, t: Float): Vec3 =
+    Vec3(lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.z, b.z, t))
+
+private fun normAngleDeg(deg: Float): Float {
+    val m = deg % 360f
+    return if (m < 0f) m + 360f else m
+}
+
+private fun angleViewLabel(deg: Float): String {
+    val d = normAngleDeg(deg)
+    return when {
+        d < 30f || d >= 330f -> "FRONT"
+        d in 30f..65f -> "3/4 R"
+        d in 65f..115f -> "SIDE R"
+        d in 115f..150f -> "BACK R"
+        d in 150f..210f -> "BACK"
+        d in 210f..245f -> "BACK L"
+        d in 245f..295f -> "SIDE L"
+        else -> "3/4 L"
+    }
+}
 
 /**
- * Interactive animated "video simulation" player for any exercise.
- * Renders a smooth biomechanical stick/capsule figure with highlighted active muscles,
- * equipment geometry, motion path arcs, live rep counting, speed selector, and phase scrubber.
+ * Interactive 3D 360° rotatable exercise simulation player.
+ * Drag horizontally (and gently vertically) on the canvas to orbit around the animated athlete
+ * in real time while exercising, or toggle Auto-Orbit to inspect all angles automatically.
  */
 @Composable
 fun ExerciseSimulationPlayer(
     exerciseName: String,
     muscleGroup: String,
     modifier: Modifier = Modifier,
-    height: Dp = 175.dp,
+    height: Dp = 190.dp,
     compact: Boolean = false,
     autoPlay: Boolean = true,
     onExpand: (() -> Unit)? = null
 ) {
     val meta = remember(exerciseName, muscleGroup) { resolveExerciseSimMeta(exerciseName, muscleGroup) }
     var isPlaying by remember { mutableStateOf(autoPlay) }
+    var autoOrbit by remember { mutableStateOf(false) }
     var speed by remember { mutableFloatStateOf(1.0f) }
     var rawTime by remember { mutableFloatStateOf(0f) }
     var repCount by remember { mutableIntStateOf(0) }
     var lastCycle by remember { mutableIntStateOf(0) }
+
+    // Default 3/4 isometric angle so limbs, plates, and depth pop immediately
+    var yawDeg by remember { mutableFloatStateOf(42f) }
+    var pitchDeg by remember { mutableFloatStateOf(14f) }
 
     val cycleDurationSec = when (meta.type) {
         ExerciseAnimType.MOUNTAIN_CLIMBER -> 1.15f
@@ -251,24 +281,28 @@ fun ExerciseSimulationPlayer(
         else -> 2.6f
     }
 
-    LaunchedEffect(isPlaying, speed, cycleDurationSec) {
-        if (!isPlaying) return@LaunchedEffect
+    LaunchedEffect(isPlaying, autoOrbit, speed, cycleDurationSec) {
+        if (!isPlaying && !autoOrbit) return@LaunchedEffect
         var prevNanos = withFrameNanos { it }
-        while (isPlaying) {
+        while (isPlaying || autoOrbit) {
             val now = withFrameNanos { it }
             val dt = ((now - prevNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
             prevNanos = now
-            rawTime += dt * speed
-            val currentCycle = (rawTime / cycleDurationSec).toInt()
-            if (currentCycle > lastCycle) {
-                repCount += (currentCycle - lastCycle)
-                lastCycle = currentCycle
+            if (isPlaying) {
+                rawTime += dt * speed
+                val currentCycle = (rawTime / cycleDurationSec).toInt()
+                if (currentCycle > lastCycle) {
+                    repCount += (currentCycle - lastCycle)
+                    lastCycle = currentCycle
+                }
+            }
+            if (autoOrbit) {
+                yawDeg = normAngleDeg(yawDeg + dt * 42f)
             }
         }
     }
 
     val cycleProgress = (rawTime % cycleDurationSec) / cycleDurationSec
-    // Smooth sinusoidal ease: 0 -> 1 -> 0
     val repPhase = ((1f - cos(cycleProgress * 2f * PI.toFloat())) / 2f).coerceIn(0f, 1f)
     val isLowering = cycleProgress < 0.5f
     val phaseLabel = when {
@@ -297,19 +331,29 @@ fun ExerciseSimulationPlayer(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(height)
-                .clickable { isPlaying = !isPlaying }
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        autoOrbit = false
+                        yawDeg = normAngleDeg(yawDeg + dragAmount.x * 0.65f)
+                        pitchDeg = (pitchDeg - dragAmount.y * 0.25f).coerceIn(-12f, 38f)
+                    }
+                }
+                .testTag("exercise_sim_canvas")
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                drawExerciseScene(
+                drawExerciseScene3D(
                     type = meta.type,
                     phase = repPhase,
                     cycle = cycleProgress,
+                    yawDeg = yawDeg,
+                    pitchDeg = pitchDeg,
                     accent = ElectricGreen,
                     glow = glowPulse
                 )
             }
 
-            // Top-left live indicator + tempo badge
+            // Top-left live indicator + 360° angle badge
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -333,22 +377,31 @@ fun ExerciseSimulationPlayer(
                         )
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            text = if (isPlaying) "DEMO • ${meta.tempoLabel}" else "PAUSED",
+                            text = if (isPlaying) "${meta.tempoLabel}" else "PAUSED",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White
                         )
                     }
                 }
-                if (!compact) {
-                    Surface(
-                        color = Color(0xAA11151B),
-                        shape = RoundedCornerShape(50)
+                Surface(
+                    color = Color(0xCC11151B),
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Autorenew,
+                            contentDescription = null,
+                            tint = ElectricGreen,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
                         Text(
-                            text = meta.equipmentLabel,
+                            text = "${yawDeg.roundToInt()}° ${angleViewLabel(yawDeg)}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = ElectricGreen,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            color = ElectricGreen
                         )
                     }
                 }
@@ -387,7 +440,7 @@ fun ExerciseSimulationPlayer(
                 }
             }
 
-            // Bottom subtle gradient overlay with dynamic form cue
+            // Bottom subtle gradient overlay with dynamic form cue & drag hint
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -397,20 +450,31 @@ fun ExerciseSimulationPlayer(
                     )
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
-                Column {
-                    Text(
-                        text = phaseLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = ElectricGreen
-                    )
-                    if (!compact) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = cueText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFDCE3EE),
-                            maxLines = 1
+                            text = phaseLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = ElectricGreen
                         )
+                        if (!compact) {
+                            Text(
+                                text = cueText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFDCE3EE),
+                                maxLines = 1
+                            )
+                        }
                     }
+                    Text(
+                        text = "Drag to rotate 360°",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF9AA7B8)
+                    )
                 }
             }
         }
@@ -425,18 +489,15 @@ fun ExerciseSimulationPlayer(
                 .height(3.dp)
         )
 
-        // Controls Row
+        // Controls Row: Play/Pause + Auto 360° Orbit + Reset + Speed Selector
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 4.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f).padding(end = 6.dp)
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { isPlaying = !isPlaying }) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -444,12 +505,29 @@ fun ExerciseSimulationPlayer(
                         tint = ElectricGreen
                     )
                 }
-                Text(
-                    text = if (compact) phaseLabel else meta.breathingCue,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFBAC3D0),
-                    maxLines = 1
-                )
+                IconButton(
+                    onClick = { autoOrbit = !autoOrbit },
+                    modifier = Modifier.testTag("sim_orbit_toggle")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Autorenew,
+                        contentDescription = if (autoOrbit) "Stop 360 auto-rotate" else "Start 360 auto-rotate",
+                        tint = if (autoOrbit) ElectricGreen else Color(0xFFB4BDCB)
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        autoOrbit = false
+                        yawDeg = 42f
+                        pitchDeg = 14f
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Reset camera angle",
+                        tint = Color(0xFFB4BDCB)
+                    )
+                }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -526,7 +604,7 @@ fun ExerciseSimulationModal(
                 ExerciseSimulationPlayer(
                     exerciseName = exercise.name,
                     muscleGroup = exercise.muscleGroup,
-                    height = 250.dp,
+                    height = 260.dp,
                     compact = false,
                     autoPlay = true
                 )
@@ -569,464 +647,638 @@ fun ExerciseSimulationModal(
     }
 }
 
-private fun DrawScope.drawExerciseScene(
+private sealed interface DrawItem {
+    val depth: Float
+}
+
+private data class LineItem(
+    val a: Offset,
+    val b: Offset,
+    val color: Color,
+    val width: Float,
+    val dashed: Boolean = false,
+    override val depth: Float
+) : DrawItem
+
+private data class CircleItem(
+    val center: Offset,
+    val radius: Float,
+    val color: Color,
+    val strokeWidth: Float = 0f,
+    override val depth: Float
+) : DrawItem
+
+private data class RingItem(
+    val center: Offset,
+    val radius: Float,
+    val color: Color,
+    val glowRadius: Float,
+    override val depth: Float
+) : DrawItem
+
+private fun DrawScope.drawExerciseScene3D(
     type: ExerciseAnimType,
     phase: Float,
     cycle: Float,
+    yawDeg: Float,
+    pitchDeg: Float,
     accent: Color,
     glow: Float
 ) {
     val w = size.width
     val h = size.height
-    val cx = w / 2f
-    val floorY = h * 0.80f
+    val cx = w * 0.5f
+    val cy = h * 0.78f
+    val scale = minOf(w, h) * 0.34f
+    val cameraDist = 4.6f
 
-    // Subtle studio grid lines
-    val gridColor = Color(0xFF1A2029)
-    for (i in 1..4) {
-        val y = h * (i / 5f)
-        drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
-    }
-    for (i in 1..5) {
-        val x = w * (i / 6f)
-        drawLine(gridColor, Offset(x, 0f), Offset(x, floorY), strokeWidth = 1f)
+    val yawRad = yawDeg * (PI.toFloat() / 180f)
+    val pitchRad = pitchDeg * (PI.toFloat() / 180f)
+    val cosY = cos(yawRad)
+    val sinY = sin(yawRad)
+    val cosP = cos(pitchRad)
+    val sinP = sin(pitchRad)
+
+    data class Projected(val screen: Offset, val z: Float, val persp: Float)
+
+    fun project(v: Vec3): Projected {
+        // Center figure vertically around y=0.85 so pitching rotates cleanly around the athlete
+        val x = v.x
+        val y = v.y - 0.85f
+        val z = v.z
+
+        // Rotate around Y axis (360° orbit)
+        val rx = x * cosY + z * sinY
+        val rz = -x * sinY + z * cosY
+
+        // Rotate around X axis (pitch)
+        val ry = y * cosP - rz * sinP
+        val fz = y * sinP + rz * cosP
+
+        val persp = cameraDist / (cameraDist + fz).coerceAtLeast(1.2f)
+        val sx = cx + rx * scale * persp
+        val sy = cy - (ry + 0.85f) * scale * persp
+        return Projected(Offset(sx, sy), fz, persp)
     }
 
-    // Studio floor platform
-    drawLine(Color(0xFF2D3645), Offset(w * 0.08f, floorY), Offset(w * 0.92f, floorY), strokeWidth = 3f, cap = StrokeCap.Round)
+    // Subtle background studio glow
     drawRect(
-        brush = Brush.verticalGradient(listOf(accent.copy(alpha = 0.07f), Color.Transparent)),
-        topLeft = Offset(0f, floorY),
-        size = Size(w, h - floorY)
+        brush = Brush.radialGradient(
+            colors = listOf(accent.copy(alpha = 0.08f), Color.Transparent),
+            center = Offset(cx, h * 0.55f),
+            radius = minOf(w, h) * 0.75f
+        )
     )
 
-    val unit = minOf(w, h) * 0.36f
-    val bodyStroke = unit * 0.145f
-    val limbStroke = unit * 0.115f
-    val headRadius = unit * 0.145f
-    val bodyColor = Color(0xFFE7ECF3)
-    val dimLimb = Color(0xFF9AA7B8)
-    val equipColor = Color(0xFF5D6B80)
-
-    fun limb(a: Offset, b: Offset, color: Color = bodyColor, width: Float = limbStroke) {
-        drawLine(color, a, b, strokeWidth = width, cap = StrokeCap.Round)
-    }
-
-    fun joint(p: Offset, active: Boolean = false) {
-        if (active) {
-            drawCircle(accent.copy(alpha = 0.28f * glow), radius = bodyStroke * 1.15f, center = p)
-            drawCircle(accent, radius = bodyStroke * 0.42f, center = p)
-        } else {
-            drawCircle(Color(0xFF151920), radius = bodyStroke * 0.30f, center = p)
-        }
-    }
-
-    fun drawHead(center: Offset) {
-        drawCircle(bodyColor, radius = headRadius, center = center)
-        drawCircle(accent.copy(alpha = 0.22f), radius = headRadius * 1.2f, center = center, style = Stroke(width = 2f))
-    }
-
-    fun drawDumbbell(p: Offset, r: Float = unit * 0.09f) {
-        drawLine(equipColor, Offset(p.x - r * 0.9f, p.y), Offset(p.x + r * 0.9f, p.y), strokeWidth = 5f, cap = StrokeCap.Round)
-        drawCircle(accent.copy(alpha = 0.9f), radius = r * 0.58f, center = Offset(p.x - r * 0.8f, p.y))
-        drawCircle(accent.copy(alpha = 0.9f), radius = r * 0.58f, center = Offset(p.x + r * 0.8f, p.y))
-    }
-
-    fun drawMotionArrow(from: Offset, to: Offset) {
+    // 3D Floor Turntable Ring + Grid Lines
+    val floorColor = Color(0xFF283240)
+    val ringSegments = 36
+    val ringR = 1.15f
+    for (i in 0 until ringSegments) {
+        val a0 = (i.toFloat() / ringSegments) * 2f * PI.toFloat()
+        val a1 = ((i + 1).toFloat() / ringSegments) * 2f * PI.toFloat()
+        val p0 = project(Vec3(cos(a0) * ringR, 0f, sin(a0) * ringR)).screen
+        val p1 = project(Vec3(cos(a1) * ringR, 0f, sin(a1) * ringR)).screen
+        val isTick = i % 9 == 0
         drawLine(
-            color = accent.copy(alpha = 0.45f * glow),
-            start = from,
-            end = to,
-            strokeWidth = 2.5f,
-            cap = StrokeCap.Round,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
+            color = if (isTick) accent.copy(alpha = 0.55f) else floorColor,
+            start = p0,
+            end = p1,
+            strokeWidth = if (isTick) 3.5f else 2f,
+            cap = StrokeCap.Round
+        )
+    }
+    // Cross axes on turntable (Front indicator line in bright accent!)
+    val f0 = project(Vec3(0f, 0f, 0f)).screen
+    val fFront = project(Vec3(0f, 0f, ringR)).screen
+    val fBack = project(Vec3(0f, 0f, -ringR)).screen
+    val fLeft = project(Vec3(-ringR, 0f, 0f)).screen
+    val fRight = project(Vec3(ringR, 0f, 0f)).screen
+    drawLine(floorColor, fLeft, fRight, strokeWidth = 1.5f)
+    drawLine(floorColor, f0, fBack, strokeWidth = 1.5f)
+    drawLine(accent.copy(alpha = 0.45f), f0, fFront, strokeWidth = 2.5f, cap = StrokeCap.Round)
+
+    val drawList = mutableListOf<DrawItem>()
+    val bodyColor = Color(0xFFECF1F7)
+    val dimLimb = Color(0xFF9DA9BA)
+    val equipColor = Color(0xFF647388)
+    val baseBodyW = scale * 0.14f
+    val baseLimbW = scale * 0.105f
+    val headR = 0.145f
+
+    fun seg(a: Vec3, b: Vec3, color: Color = bodyColor, width: Float = baseLimbW, dashed: Boolean = false) {
+        val pa = project(a)
+        val pb = project(b)
+        val avgP = (pa.persp + pb.persp) * 0.5f
+        drawList.add(
+            LineItem(
+                a = pa.screen,
+                b = pb.screen,
+                color = color,
+                width = (width * avgP).coerceAtLeast(1.5f),
+                dashed = dashed,
+                depth = (pa.z + pb.z) * 0.5f
+            )
         )
     }
 
+    fun joint(p: Vec3, active: Boolean = false) {
+        val pp = project(p)
+        if (active) {
+            drawList.add(
+                RingItem(
+                    center = pp.screen,
+                    radius = (baseBodyW * 0.42f * pp.persp).coerceAtLeast(2.5f),
+                    color = accent,
+                    glowRadius = baseBodyW * 1.15f * pp.persp * glow,
+                    depth = pp.z - 0.01f
+                )
+            )
+        } else {
+            drawList.add(
+                CircleItem(
+                    center = pp.screen,
+                    radius = (baseBodyW * 0.25f * pp.persp).coerceAtLeast(2f),
+                    color = Color(0xFF171C24),
+                    depth = pp.z - 0.005f
+                )
+            )
+        }
+    }
+
+    fun head(center: Vec3) {
+        val pc = project(center)
+        val r = (headR * scale * pc.persp).coerceAtLeast(5f)
+        drawList.add(CircleItem(pc.screen, r, bodyColor, depth = pc.z))
+        drawList.add(CircleItem(pc.screen, r * 1.16f, accent.copy(alpha = 0.30f), strokeWidth = 2f, depth = pc.z + 0.002f))
+    }
+
+    fun dumbbell(p: Vec3, radius: Float = 0.075f) {
+        val a = Vec3(p.x - 0.09f, p.y, p.z)
+        val b = Vec3(p.x + 0.09f, p.y, p.z)
+        seg(a, b, equipColor, baseLimbW * 0.55f)
+        val pa = project(a)
+        val pb = project(b)
+        drawList.add(CircleItem(pa.screen, radius * scale * pa.persp, accent.copy(alpha = 0.92f), depth = pa.z))
+        drawList.add(CircleItem(pb.screen, radius * scale * pb.persp, accent.copy(alpha = 0.92f), depth = pb.z))
+    }
+
+    fun barbell(centerY: Float, centerZ: Float, halfWidth: Float = 0.72f, plateR: Float = 0.17f) {
+        val left = Vec3(-halfWidth, centerY, centerZ)
+        val right = Vec3(halfWidth, centerY, centerZ)
+        seg(left, right, equipColor, baseLimbW * 0.58f)
+        val pl = project(Vec3(-halfWidth * 0.88f, centerY, centerZ))
+        val pr = project(Vec3(halfWidth * 0.88f, centerY, centerZ))
+        drawList.add(CircleItem(pl.screen, plateR * scale * pl.persp, accent, depth = pl.z))
+        drawList.add(CircleItem(pr.screen, plateR * scale * pr.persp, accent, depth = pr.z))
+        drawList.add(CircleItem(pl.screen, plateR * 0.35f * scale * pl.persp, Color(0xFF10141A), depth = pl.z - 0.002f))
+        drawList.add(CircleItem(pr.screen, plateR * 0.35f * scale * pr.persp, Color(0xFF10141A), depth = pr.z - 0.002f))
+    }
+
+    // Standard bilateral hip/shoulder offsets so 360° orbit clearly separates Left & Right!
+    val hipW = 0.16f
+    val shW = 0.24f
+
     when (type) {
         ExerciseAnimType.SQUAT -> {
-            val foot = Offset(cx - unit * 0.06f, floorY)
-            val knee = lerpPt(Offset(cx + unit * 0.02f, floorY - unit * 0.52f), Offset(cx + unit * 0.30f, floorY - unit * 0.44f), phase)
-            val hip = lerpPt(Offset(cx - unit * 0.05f, floorY - unit * 0.98f), Offset(cx - unit * 0.32f, floorY - unit * 0.48f), phase)
-            val shoulder = lerpPt(Offset(cx + unit * 0.04f, floorY - unit * 1.56f), Offset(cx + unit * 0.06f, floorY - unit * 1.06f), phase)
-            val head = Offset(shoulder.x + unit * 0.04f, shoulder.y - headRadius * 1.35f)
-            val barLeft = Offset(shoulder.x - unit * 0.42f, shoulder.y - unit * 0.06f)
-            val barRight = Offset(shoulder.x + unit * 0.38f, shoulder.y - unit * 0.06f)
+            val hipY = lerp(0.95f, 0.48f, phase)
+            val hipZ = lerp(-0.04f, -0.34f, phase)
+            val shY = lerp(1.56f, 1.06f, phase)
+            val shZ = lerp(0.02f, 0.08f, phase)
+            val kneeY = lerp(0.50f, 0.46f, phase)
+            val kneeZ = lerp(0.02f, 0.30f, phase)
+            val kneeSpread = lerp(0.18f, 0.26f, phase)
 
-            drawMotionArrow(Offset(cx - unit * 0.52f, floorY - unit * 1.55f), Offset(cx - unit * 0.52f, floorY - unit * 0.80f))
-            // Back leg (subtle)
-            limb(Offset(foot.x - 10f, foot.y), Offset(knee.x - 10f, knee.y), dimLimb)
-            limb(Offset(knee.x - 10f, knee.y), hip, dimLimb)
-            // Front leg
-            limb(foot, knee, accent)
-            limb(knee, hip, accent)
-            // Torso & head
-            limb(hip, shoulder, bodyColor, bodyStroke)
-            drawHead(head)
-            // Barbell
-            drawLine(equipColor, barLeft, barRight, strokeWidth = 6f, cap = StrokeCap.Round)
-            drawCircle(accent, radius = unit * 0.14f, center = barLeft)
-            drawCircle(accent, radius = unit * 0.14f, center = barRight)
-            joint(hip, true)
-            joint(knee, true)
+            val footL = Vec3(-0.20f, 0.02f, 0f)
+            val footR = Vec3(0.20f, 0.02f, 0f)
+            val kneeL = Vec3(-kneeSpread, kneeY, kneeZ)
+            val kneeR = Vec3(kneeSpread, kneeY, kneeZ)
+            val hipL = Vec3(-hipW, hipY, hipZ)
+            val hipR = Vec3(hipW, hipY, hipZ)
+            val hipC = Vec3(0f, hipY, hipZ)
+            val shC = Vec3(0f, shY, shZ)
+            val shL = Vec3(-shW, shY, shZ)
+            val shR = Vec3(shW, shY, shZ)
+            val elbowL = Vec3(-shW - 0.14f, shY - 0.24f, shZ - 0.06f)
+            val elbowR = Vec3(shW + 0.14f, shY - 0.24f, shZ - 0.06f)
+            val handL = Vec3(-shW - 0.16f, shY + 0.02f, shZ - 0.04f)
+            val handR = Vec3(shW + 0.16f, shY + 0.02f, shZ - 0.04f)
+
+            seg(Vec3(0f, 1.56f, -0.58f), Vec3(0f, 0.85f, -0.58f), accent.copy(alpha = 0.4f * glow), 3f, dashed = true)
+            seg(footL, kneeL, accent)
+            seg(kneeL, hipL, accent)
+            seg(footR, kneeR, accent)
+            seg(kneeR, hipR, accent)
+            seg(hipL, hipR, bodyColor, baseBodyW * 0.85f)
+            seg(hipC, shC, bodyColor, baseBodyW)
+            seg(shL, shR, bodyColor, baseBodyW * 0.8f)
+            seg(shL, elbowL, dimLimb)
+            seg(elbowL, handL, dimLimb)
+            seg(shR, elbowR, dimLimb)
+            seg(elbowR, handR, dimLimb)
+            barbell(shY + 0.03f, shZ - 0.05f, halfWidth = 0.72f, plateR = 0.16f)
+            head(Vec3(0f, shY + 0.22f, shZ + 0.03f))
+            joint(kneeL, true); joint(kneeR, true)
+            joint(hipC, true)
         }
 
         ExerciseAnimType.DEADLIFT -> {
-            val foot = Offset(cx, floorY)
-            val knee = lerpPt(Offset(cx + unit * 0.02f, floorY - unit * 0.50f), Offset(cx + unit * 0.12f, floorY - unit * 0.44f), phase)
-            val hip = lerpPt(Offset(cx - unit * 0.04f, floorY - unit * 0.96f), Offset(cx - unit * 0.42f, floorY - unit * 0.82f), phase)
-            val shoulder = lerpPt(Offset(cx + unit * 0.02f, floorY - unit * 1.56f), Offset(cx + unit * 0.34f, floorY - unit * 1.06f), phase)
-            val hand = lerpPt(Offset(cx + unit * 0.08f, floorY - unit * 0.86f), Offset(cx + unit * 0.32f, floorY - unit * 0.30f), phase)
-            val head = Offset(shoulder.x + lerp(0.02f, 0.16f, phase) * unit, shoulder.y - lerp(0.20f, 0.08f, phase) * unit)
+            val hipY = lerp(0.95f, 0.82f, phase)
+            val hipZ = lerp(-0.04f, -0.42f, phase)
+            val shY = lerp(1.56f, 1.04f, phase)
+            val shZ = lerp(0.02f, 0.34f, phase)
+            val kneeY = lerp(0.49f, 0.44f, phase)
+            val kneeZ = lerp(0.02f, 0.12f, phase)
+            val handY = lerp(0.84f, 0.24f, phase)
+            val handZ = lerp(0.10f, 0.32f, phase)
 
-            drawMotionArrow(Offset(cx + unit * 0.56f, floorY - unit * 0.90f), Offset(cx + unit * 0.56f, floorY - unit * 0.25f))
-            limb(foot, knee, bodyColor)
-            limb(knee, hip, accent)
-            limb(hip, shoulder, accent, bodyStroke)
-            limb(shoulder, hand, bodyColor)
-            drawHead(head)
-            drawLine(equipColor, Offset(hand.x - unit * 0.26f, hand.y), Offset(hand.x + unit * 0.26f, hand.y), strokeWidth = 6f, cap = StrokeCap.Round)
-            drawCircle(accent, radius = unit * 0.15f, center = hand)
-            joint(hip, true)
+            val footL = Vec3(-0.18f, 0.02f, 0f)
+            val footR = Vec3(0.18f, 0.02f, 0f)
+            val kneeL = Vec3(-0.18f, kneeY, kneeZ)
+            val kneeR = Vec3(0.18f, kneeY, kneeZ)
+            val hipL = Vec3(-hipW, hipY, hipZ)
+            val hipR = Vec3(hipW, hipY, hipZ)
+            val hipC = Vec3(0f, hipY, hipZ)
+            val shC = Vec3(0f, shY, shZ)
+            val shL = Vec3(-shW, shY, shZ)
+            val shR = Vec3(shW, shY, shZ)
+            val handL = Vec3(-0.28f, handY, handZ)
+            val handR = Vec3(0.28f, handY, handZ)
+
+            seg(footL, kneeL, bodyColor); seg(kneeL, hipL, accent)
+            seg(footR, kneeR, bodyColor); seg(kneeR, hipR, accent)
+            seg(hipL, hipR, accent, baseBodyW * 0.85f)
+            seg(hipC, shC, accent, baseBodyW)
+            seg(shL, shR, bodyColor, baseBodyW * 0.8f)
+            seg(shL, handL, bodyColor); seg(shR, handR, bodyColor)
+            barbell(handY, handZ, halfWidth = 0.72f, plateR = 0.17f)
+            head(Vec3(0f, shY + lerp(0.22f, 0.08f, phase), shZ + lerp(0.02f, 0.16f, phase)))
+            joint(hipC, true)
         }
 
         ExerciseAnimType.PUSH_UP -> {
-            val foot = Offset(cx - unit * 0.86f, floorY - 4f)
-            val hand = Offset(cx + unit * 0.56f, floorY - 4f)
-            val drop = phase * unit * 0.42f
-            val hip = Offset(cx - unit * 0.18f, floorY - unit * 0.58f + drop * 0.55f)
-            val shoulder = Offset(cx + unit * 0.52f, floorY - unit * 0.72f + drop)
-            val elbow = Offset(lerp(hand.x + unit * 0.02f, hand.x - unit * 0.16f, phase), lerp(floorY - unit * 0.38f, floorY - unit * 0.22f, phase))
-            val head = Offset(shoulder.x + unit * 0.22f, shoulder.y - unit * 0.04f)
+            val drop = phase * 0.38f
+            val shY = 0.70f - drop
+            val hipY = 0.56f - drop * 0.55f
+            val handL = Vec3(-0.32f, 0.02f, 0.50f)
+            val handR = Vec3(0.32f, 0.02f, 0.50f)
+            val footL = Vec3(-0.15f, 0.04f, -0.82f)
+            val footR = Vec3(0.15f, 0.04f, -0.82f)
+            val shL = Vec3(-shW, shY, 0.48f)
+            val shR = Vec3(shW, shY, 0.48f)
+            val hipL = Vec3(-hipW, hipY, -0.18f)
+            val hipR = Vec3(hipW, hipY, -0.18f)
+            val elbowL = Vec3(-shW - lerp(0.04f, 0.22f, phase), lerp(0.36f, 0.20f, phase), 0.36f)
+            val elbowR = Vec3(shW + lerp(0.04f, 0.22f, phase), lerp(0.36f, 0.20f, phase), 0.36f)
 
-            drawMotionArrow(Offset(shoulder.x + unit * 0.44f, floorY - unit * 0.80f), Offset(shoulder.x + unit * 0.44f, floorY - unit * 0.28f))
-            limb(foot, hip, bodyColor)
-            limb(hip, shoulder, accent, bodyStroke)
-            limb(shoulder, elbow, accent)
-            limb(elbow, hand, bodyColor)
-            drawHead(head)
-            joint(shoulder, true)
-            joint(elbow, true)
+            seg(footL, hipL, bodyColor); seg(footR, hipR, bodyColor)
+            seg(Vec3(0f, hipY, -0.18f), Vec3(0f, shY, 0.48f), accent, baseBodyW)
+            seg(hipL, hipR, bodyColor, baseBodyW * 0.8f)
+            seg(shL, shR, bodyColor, baseBodyW * 0.8f)
+            seg(shL, elbowL, accent); seg(elbowL, handL, bodyColor)
+            seg(shR, elbowR, accent); seg(elbowR, handR, bodyColor)
+            head(Vec3(0f, shY + 0.05f, 0.72f))
+            joint(shL, true); joint(shR, true)
+            joint(elbowL, true); joint(elbowR, true)
         }
 
         ExerciseAnimType.BENCH_PRESS -> {
-            val benchY = floorY - unit * 0.40f
-            drawRect(equipColor, Offset(cx - unit * 0.72f, benchY), Size(unit * 1.44f, unit * 0.10f))
-            drawLine(equipColor, Offset(cx - unit * 0.52f, benchY), Offset(cx - unit * 0.52f, floorY), strokeWidth = 8f)
-            drawLine(equipColor, Offset(cx + unit * 0.52f, benchY), Offset(cx + unit * 0.52f, floorY), strokeWidth = 8f)
+            val benchY = 0.44f
+            // Bench 3D frame
+            seg(Vec3(-0.16f, benchY, -0.58f), Vec3(-0.16f, benchY, 0.58f), equipColor, baseBodyW * 0.9f)
+            seg(Vec3(0.16f, benchY, -0.58f), Vec3(0.16f, benchY, 0.58f), equipColor, baseBodyW * 0.9f)
+            seg(Vec3(0f, benchY, -0.46f), Vec3(0f, 0f, -0.46f), equipColor, baseLimbW)
+            seg(Vec3(0f, benchY, 0.46f), Vec3(0f, 0f, 0.46f), equipColor, baseLimbW)
 
-            val hip = Offset(cx - unit * 0.18f, benchY - 8f)
-            val knee = Offset(cx - unit * 0.60f, benchY + unit * 0.02f)
-            val foot = Offset(cx - unit * 0.64f, floorY)
-            val shoulder = Offset(cx + unit * 0.38f, benchY - 10f)
-            val head = Offset(cx + unit * 0.66f, benchY - 14f)
-            val hand = Offset(shoulder.x - unit * 0.02f, lerp(benchY - unit * 0.92f, benchY - unit * 0.22f, phase))
-            val elbow = Offset(shoulder.x - unit * 0.16f, lerp(benchY - unit * 0.48f, benchY + unit * 0.05f, phase))
+            val handY = lerp(1.36f, 0.72f, phase)
+            val elbowY = lerp(0.94f, 0.44f, phase)
+            val elbowSpread = lerp(0.34f, 0.46f, phase)
 
-            limb(foot, knee, dimLimb)
-            limb(knee, hip, dimLimb)
-            limb(hip, shoulder, accent, bodyStroke)
-            limb(shoulder, elbow, bodyColor)
-            limb(elbow, hand, accent)
-            drawHead(head)
-            drawDumbbell(hand, unit * 0.13f)
-            joint(shoulder, true)
+            val shL = Vec3(-shW, benchY + 0.08f, 0.34f)
+            val shR = Vec3(shW, benchY + 0.08f, 0.34f)
+            val handL = Vec3(-0.28f, handY, 0.32f)
+            val handR = Vec3(0.28f, handY, 0.32f)
+            val elbowL = Vec3(-elbowSpread, elbowY, 0.28f)
+            val elbowR = Vec3(elbowSpread, elbowY, 0.28f)
+
+            seg(Vec3(-0.20f, 0.02f, -0.60f), Vec3(-0.20f, benchY + 0.06f, -0.56f), dimLimb)
+            seg(Vec3(0.20f, 0.02f, -0.60f), Vec3(0.20f, benchY + 0.06f, -0.56f), dimLimb)
+            seg(Vec3(-0.20f, benchY + 0.06f, -0.56f), Vec3(-hipW, benchY + 0.08f, -0.18f), dimLimb)
+            seg(Vec3(0.20f, benchY + 0.06f, -0.56f), Vec3(hipW, benchY + 0.08f, -0.18f), dimLimb)
+            seg(Vec3(0f, benchY + 0.08f, -0.18f), Vec3(0f, benchY + 0.08f, 0.34f), accent, baseBodyW)
+            seg(shL, shR, bodyColor, baseBodyW * 0.8f)
+            seg(shL, elbowL, bodyColor); seg(elbowL, handL, accent)
+            seg(shR, elbowR, bodyColor); seg(elbowR, handR, accent)
+            dumbbell(handL); dumbbell(handR)
+            head(Vec3(0f, benchY + 0.14f, 0.62f))
+            joint(shL, true); joint(shR, true)
         }
 
         ExerciseAnimType.PULL_UP -> {
-            val barY = h * 0.14f
-            drawLine(equipColor, Offset(w * 0.24f, barY), Offset(w * 0.76f, barY), strokeWidth = 7f, cap = StrokeCap.Round)
-            val lift = (1f - phase) * unit * 0.55f
-            val shoulder = Offset(cx, barY + unit * 0.78f - lift)
-            val hip = Offset(cx, shoulder.y + unit * 0.62f)
-            val knee = Offset(cx + unit * 0.06f, hip.y + unit * 0.42f)
-            val foot = Offset(cx - unit * 0.08f, knee.y + unit * 0.34f)
-            val handL = Offset(cx - unit * 0.34f, barY + 4f)
-            val handR = Offset(cx + unit * 0.34f, barY + 4f)
-            val elbowL = Offset(lerp(cx - unit * 0.26f, cx - unit * 0.48f, 1f - phase), lerp(barY + unit * 0.40f, shoulder.y + unit * 0.12f, 1f - phase))
-            val elbowR = Offset(lerp(cx + unit * 0.26f, cx + unit * 0.48f, 1f - phase), elbowL.y)
+            val barY = 1.88f
+            seg(Vec3(-0.68f, barY, 0f), Vec3(0.68f, barY, 0f), equipColor, baseLimbW * 0.8f)
+            seg(Vec3(-0.68f, barY, 0f), Vec3(-0.68f, 0f, 0f), equipColor, baseLimbW * 0.6f)
+            seg(Vec3(0.68f, barY, 0f), Vec3(0.68f, 0f, 0f), equipColor, baseLimbW * 0.6f)
 
-            limb(hip, knee, dimLimb)
-            limb(knee, foot, dimLimb)
-            limb(hip, shoulder, accent, bodyStroke)
-            limb(Offset(shoulder.x - 10f, shoulder.y), elbowL, accent)
-            limb(elbowL, handL, bodyColor)
-            limb(Offset(shoulder.x + 10f, shoulder.y), elbowR, accent)
-            limb(elbowR, handR, bodyColor)
-            drawHead(Offset(cx, shoulder.y - headRadius * 1.35f))
-            joint(shoulder, true)
+            val lift = (1f - phase) * 0.56f
+            val shY = 1.12f + lift
+            val hipY = shY - 0.56f
+            val shL = Vec3(-shW, shY, 0f)
+            val shR = Vec3(shW, shY, 0f)
+            val handL = Vec3(-0.36f, barY, 0f)
+            val handR = Vec3(0.36f, barY, 0f)
+            val elbowL = Vec3(-lerp(0.32f, 0.48f, 1f - phase), lerp(1.52f, shY - 0.06f, 1f - phase), 0.08f)
+            val elbowR = Vec3(lerp(0.32f, 0.48f, 1f - phase), elbowL.y, 0.08f)
+
+            seg(Vec3(-0.16f, hipY, 0f), Vec3(-0.14f, hipY - 0.42f, 0.06f), dimLimb)
+            seg(Vec3(0.16f, hipY, 0f), Vec3(0.14f, hipY - 0.42f, 0.06f), dimLimb)
+            seg(Vec3(0f, hipY, 0f), Vec3(0f, shY, 0f), accent, baseBodyW)
+            seg(shL, shR, bodyColor, baseBodyW * 0.8f)
+            seg(shL, elbowL, accent); seg(elbowL, handL, bodyColor)
+            seg(shR, elbowR, accent); seg(elbowR, handR, bodyColor)
+            head(Vec3(0f, shY + 0.22f, 0f))
+            joint(shL, true); joint(shR, true)
         }
 
         ExerciseAnimType.ROW -> {
-            val foot = Offset(cx - unit * 0.10f, floorY)
-            val knee = Offset(cx - unit * 0.02f, floorY - unit * 0.46f)
-            val hip = Offset(cx - unit * 0.32f, floorY - unit * 0.90f)
-            val shoulder = Offset(cx + unit * 0.36f, floorY - unit * 1.18f)
-            val head = Offset(shoulder.x + unit * 0.18f, shoulder.y - unit * 0.12f)
-            val hand = lerpPt(Offset(cx + unit * 0.38f, floorY - unit * 0.38f), Offset(cx + unit * 0.12f, floorY - unit * 0.88f), phase)
-            val elbow = lerpPt(Offset(cx + unit * 0.38f, floorY - unit * 0.78f), Offset(cx - unit * 0.04f, floorY - unit * 1.24f), phase)
+            val handY = lerp(0.42f, 0.90f, phase)
+            val elbowY = lerp(0.80f, 1.24f, phase)
+            val hipC = Vec3(0f, 0.88f, -0.32f)
+            val shC = Vec3(0f, 1.18f, 0.34f)
+            val shL = Vec3(-shW, 1.18f, 0.34f)
+            val shR = Vec3(shW, 1.18f, 0.34f)
+            val handL = Vec3(-0.26f, handY, lerp(0.34f, 0.08f, phase))
+            val handR = Vec3(0.26f, handY, lerp(0.34f, 0.08f, phase))
+            val elbowL = Vec3(-0.32f, elbowY, lerp(0.32f, -0.04f, phase))
+            val elbowR = Vec3(0.32f, elbowY, lerp(0.32f, -0.04f, phase))
 
-            limb(foot, knee, bodyColor)
-            limb(knee, hip, bodyColor)
-            limb(hip, shoulder, accent, bodyStroke)
-            limb(shoulder, elbow, accent)
-            limb(elbow, hand, bodyColor)
-            drawHead(head)
-            drawDumbbell(hand)
-            joint(elbow, true)
-            joint(shoulder, true)
+            seg(Vec3(-0.18f, 0.02f, -0.08f), Vec3(-0.18f, 0.48f, -0.04f), bodyColor)
+            seg(Vec3(0.18f, 0.02f, -0.08f), Vec3(0.18f, 0.48f, -0.04f), bodyColor)
+            seg(Vec3(-0.18f, 0.48f, -0.04f), Vec3(-hipW, 0.88f, -0.32f), bodyColor)
+            seg(Vec3(0.18f, 0.48f, -0.04f), Vec3(hipW, 0.88f, -0.32f), bodyColor)
+            seg(hipC, shC, accent, baseBodyW)
+            seg(shL, shR, bodyColor, baseBodyW * 0.8f)
+            seg(shL, elbowL, accent); seg(elbowL, handL, bodyColor)
+            seg(shR, elbowR, accent); seg(elbowR, handR, bodyColor)
+            dumbbell(handL); dumbbell(handR)
+            head(Vec3(0f, 1.32f, 0.56f))
+            joint(elbowL, true); joint(elbowR, true)
         }
 
         ExerciseAnimType.INVERTED_ROW -> {
-            val barPos = Offset(cx + unit * 0.46f, floorY - unit * 0.92f)
-            drawLine(equipColor, Offset(barPos.x, floorY), Offset(barPos.x, barPos.y - 16f), strokeWidth = 6f)
-            drawCircle(accent, radius = 8f, center = barPos)
-            val foot = Offset(cx - unit * 0.82f, floorY - 4f)
-            val lift = phase * unit * 0.42f
-            val hip = Offset(cx - unit * 0.16f, floorY - unit * 0.32f + (1f - phase) * -0.06f * unit + lift * 0.4f)
-            val shoulder = Offset(cx + unit * 0.40f, floorY - unit * 0.46f + lift * 0.85f)
-            val elbow = Offset(shoulder.x - unit * 0.16f, lerp(barPos.y + unit * 0.25f, shoulder.y - unit * 0.12f, phase))
+            val barY = 0.96f
+            val barZ = 0.44f
+            seg(Vec3(-0.56f, barY, barZ), Vec3(0.56f, barY, barZ), equipColor, baseLimbW * 0.8f)
+            seg(Vec3(-0.56f, barY, barZ), Vec3(-0.56f, 0f, barZ), equipColor, baseLimbW * 0.6f)
+            seg(Vec3(0.56f, barY, barZ), Vec3(0.56f, 0f, barZ), equipColor, baseLimbW * 0.6f)
 
-            limb(foot, hip, bodyColor)
-            limb(hip, shoulder, accent, bodyStroke)
-            limb(shoulder, elbow, accent)
-            limb(elbow, barPos, bodyColor)
-            drawHead(Offset(shoulder.x + unit * 0.20f, shoulder.y - unit * 0.08f))
-            joint(shoulder, true)
+            val lift = phase * 0.42f
+            val shY = 0.46f + lift * 0.82f
+            val hipY = 0.30f + lift * 0.42f
+            seg(Vec3(-0.16f, 0.02f, -0.82f), Vec3(-hipW, hipY, -0.18f), bodyColor)
+            seg(Vec3(0.16f, 0.02f, -0.82f), Vec3(hipW, hipY, -0.18f), bodyColor)
+            seg(Vec3(0f, hipY, -0.18f), Vec3(0f, shY, 0.40f), accent, baseBodyW)
+            seg(Vec3(-shW, shY, 0.40f), Vec3(-0.30f, barY, barZ), accent)
+            seg(Vec3(shW, shY, 0.40f), Vec3(0.30f, barY, barZ), accent)
+            head(Vec3(0f, shY + 0.08f, 0.62f))
+            joint(Vec3(0f, shY, 0.40f), true)
         }
 
         ExerciseAnimType.LUNGE -> {
-            val frontFoot = Offset(cx + unit * 0.36f, floorY)
-            val backFoot = Offset(cx - unit * 0.48f, floorY)
-            val hip = lerpPt(Offset(cx, floorY - unit * 0.96f), Offset(cx - unit * 0.04f, floorY - unit * 0.56f), phase)
-            val frontKnee = lerpPt(Offset(cx + unit * 0.22f, floorY - unit * 0.48f), Offset(cx + unit * 0.36f, floorY - unit * 0.46f), phase)
-            val backKnee = lerpPt(Offset(cx - unit * 0.28f, floorY - unit * 0.48f), Offset(cx - unit * 0.22f, floorY - unit * 0.10f), phase)
-            val shoulder = Offset(hip.x + unit * 0.04f, hip.y - unit * 0.58f)
+            val hipY = lerp(0.95f, 0.56f, phase)
+            val shY = hipY + 0.58f
+            val hipC = Vec3(0f, hipY, 0f)
+            val shC = Vec3(0f, shY, 0.04f)
+            val frontFoot = Vec3(0.18f, 0.02f, 0.42f)
+            val frontKnee = Vec3(0.18f, lerp(0.48f, 0.46f, phase), lerp(0.28f, 0.42f, phase))
+            val backFoot = Vec3(-0.18f, 0.02f, -0.46f)
+            val backKnee = Vec3(-0.18f, lerp(0.48f, 0.12f, phase), lerp(-0.26f, -0.20f, phase))
 
-            limb(backFoot, backKnee, dimLimb)
-            limb(backKnee, hip, dimLimb)
-            limb(frontFoot, frontKnee, accent)
-            limb(frontKnee, hip, accent)
-            limb(hip, shoulder, bodyColor, bodyStroke)
-            drawHead(Offset(shoulder.x + 4f, shoulder.y - headRadius * 1.35f))
-            joint(frontKnee, true)
-            joint(hip, true)
+            seg(backFoot, backKnee, dimLimb); seg(backKnee, Vec3(-hipW, hipY, 0f), dimLimb)
+            seg(frontFoot, frontKnee, accent); seg(frontKnee, Vec3(hipW, hipY, 0f), accent)
+            seg(hipC, shC, bodyColor, baseBodyW)
+            seg(Vec3(-shW, shY, 0.04f), Vec3(-shW - 0.06f, shY - 0.44f, 0.04f), bodyColor)
+            seg(Vec3(shW, shY, 0.04f), Vec3(shW + 0.06f, shY - 0.44f, 0.04f), bodyColor)
+            head(Vec3(0f, shY + 0.22f, 0.06f))
+            joint(frontKnee, true); joint(hipC, true)
         }
 
         ExerciseAnimType.OVERHEAD_PRESS -> {
-            val footL = Offset(cx - unit * 0.16f, floorY)
-            val footR = Offset(cx + unit * 0.16f, floorY)
-            val hip = Offset(cx, floorY - unit * 0.88f)
-            val shoulder = Offset(cx, floorY - unit * 1.44f)
-            val handY = lerp(shoulder.y - unit * 0.56f, shoulder.y - unit * 0.08f, phase)
-            val handL = Offset(cx - unit * 0.32f, handY)
-            val handR = Offset(cx + unit * 0.32f, handY)
-            val elbowL = Offset(cx - unit * 0.42f, lerp(shoulder.y - unit * 0.26f, shoulder.y + unit * 0.16f, phase))
-            val elbowR = Offset(cx + unit * 0.42f, elbowL.y)
-
-            limb(footL, hip, bodyColor)
-            limb(footR, hip, bodyColor)
-            limb(hip, shoulder, bodyColor, bodyStroke)
-            limb(Offset(cx - unit * 0.16f, shoulder.y), elbowL, accent)
-            limb(elbowL, handL, accent)
-            limb(Offset(cx + unit * 0.16f, shoulder.y), elbowR, accent)
-            limb(elbowR, handR, accent)
-            drawHead(Offset(cx, shoulder.y - headRadius * 1.35f))
-            drawDumbbell(handL)
-            drawDumbbell(handR)
-            joint(Offset(cx - unit * 0.16f, shoulder.y), true)
-            joint(Offset(cx + unit * 0.16f, shoulder.y), true)
+            val handY = lerp(1.98f, 1.48f, phase)
+            val elbowY = lerp(1.70f, 1.26f, phase)
+            val shY = 1.44f
+            seg(Vec3(-0.18f, 0.02f, 0f), Vec3(-hipW, 0.88f, 0f), bodyColor)
+            seg(Vec3(0.18f, 0.02f, 0f), Vec3(hipW, 0.88f, 0f), bodyColor)
+            seg(Vec3(0f, 0.88f, 0f), Vec3(0f, shY, 0f), bodyColor, baseBodyW)
+            seg(Vec3(-shW, shY, 0f), Vec3(shW, shY, 0f), bodyColor, baseBodyW * 0.8f)
+            val handL = Vec3(-0.34f, handY, 0.04f)
+            val handR = Vec3(0.34f, handY, 0.04f)
+            val elbowL = Vec3(-0.44f, elbowY, 0.08f)
+            val elbowR = Vec3(0.44f, elbowY, 0.08f)
+            seg(Vec3(-shW, shY, 0f), elbowL, accent); seg(elbowL, handL, accent)
+            seg(Vec3(shW, shY, 0f), elbowR, accent); seg(elbowR, handR, accent)
+            dumbbell(handL); dumbbell(handR)
+            head(Vec3(0f, shY + 0.22f, 0f))
+            joint(Vec3(-shW, shY, 0f), true); joint(Vec3(shW, shY, 0f), true)
         }
 
         ExerciseAnimType.LATERAL_RAISE -> {
-            val hip = Offset(cx, floorY - unit * 0.88f)
-            val shoulder = Offset(cx, floorY - unit * 1.44f)
             val angle = lerp(0.18f, 1.48f, phase)
-            val armLen = unit * 0.62f
-            val handL = Offset(cx - unit * 0.14f - sin(angle) * armLen, shoulder.y + cos(angle) * armLen)
-            val handR = Offset(cx + unit * 0.14f + sin(angle) * armLen, shoulder.y + cos(angle) * armLen)
-
-            limb(Offset(cx - unit * 0.16f, floorY), hip, bodyColor)
-            limb(Offset(cx + unit * 0.16f, floorY), hip, bodyColor)
-            limb(hip, shoulder, bodyColor, bodyStroke)
-            limb(Offset(cx - unit * 0.16f, shoulder.y), handL, accent)
-            limb(Offset(cx + unit * 0.16f, shoulder.y), handR, accent)
-            drawHead(Offset(cx, shoulder.y - headRadius * 1.35f))
-            drawDumbbell(handL)
-            drawDumbbell(handR)
-            joint(Offset(cx - unit * 0.16f, shoulder.y), true)
-            joint(Offset(cx + unit * 0.16f, shoulder.y), true)
+            val shY = 1.44f
+            val armLen = 0.62f
+            val handL = Vec3(-shW - sin(angle) * armLen, shY - cos(angle) * armLen, 0.04f)
+            val handR = Vec3(shW + sin(angle) * armLen, shY - cos(angle) * armLen, 0.04f)
+            seg(Vec3(-0.18f, 0.02f, 0f), Vec3(-hipW, 0.88f, 0f), bodyColor)
+            seg(Vec3(0.18f, 0.02f, 0f), Vec3(hipW, 0.88f, 0f), bodyColor)
+            seg(Vec3(0f, 0.88f, 0f), Vec3(0f, shY, 0f), bodyColor, baseBodyW)
+            seg(Vec3(-shW, shY, 0f), Vec3(shW, shY, 0f), bodyColor, baseBodyW * 0.8f)
+            seg(Vec3(-shW, shY, 0f), handL, accent); seg(Vec3(shW, shY, 0f), handR, accent)
+            dumbbell(handL); dumbbell(handR)
+            head(Vec3(0f, shY + 0.22f, 0f))
+            joint(Vec3(-shW, shY, 0f), true); joint(Vec3(shW, shY, 0f), true)
         }
 
         ExerciseAnimType.BICEP_CURL -> {
-            val hip = Offset(cx, floorY - unit * 0.88f)
-            val shoulder = Offset(cx, floorY - unit * 1.44f)
-            val elbow = Offset(cx + unit * 0.08f, shoulder.y + unit * 0.38f)
-            val curlAngle = lerp(-0.20f, 1.75f, phase)
-            val forearmLen = unit * 0.36f
-            val hand = Offset(elbow.x + cos(curlAngle) * forearmLen * 0.85f + 12f, elbow.y - sin(curlAngle) * forearmLen)
-
-            limb(Offset(cx - unit * 0.06f, floorY), hip, bodyColor)
-            limb(hip, shoulder, bodyColor, bodyStroke)
-            limb(shoulder, elbow, bodyColor)
-            limb(elbow, hand, accent)
-            drawHead(Offset(cx + 4f, shoulder.y - headRadius * 1.35f))
-            drawDumbbell(hand)
-            joint(elbow, true)
+            val shY = 1.44f
+            val curl = lerp(-0.20f, 1.75f, phase)
+            val elL = Vec3(-shW - 0.04f, shY - 0.34f, 0.02f)
+            val elR = Vec3(shW + 0.04f, shY - 0.34f, 0.02f)
+            val handL = Vec3(elL.x, elL.y + sin(curl) * 0.34f, elL.z + cos(curl) * 0.34f)
+            val handR = Vec3(elR.x, elR.y + sin(curl) * 0.34f, elR.z + cos(curl) * 0.34f)
+            seg(Vec3(-0.16f, 0.02f, 0f), Vec3(-hipW, 0.88f, 0f), bodyColor)
+            seg(Vec3(0.16f, 0.02f, 0f), Vec3(hipW, 0.88f, 0f), bodyColor)
+            seg(Vec3(0f, 0.88f, 0f), Vec3(0f, shY, 0f), bodyColor, baseBodyW)
+            seg(Vec3(-shW, shY, 0f), elL, bodyColor); seg(elL, handL, accent)
+            seg(Vec3(shW, shY, 0f), elR, bodyColor); seg(elR, handR, accent)
+            dumbbell(handL); dumbbell(handR)
+            head(Vec3(0f, shY + 0.22f, 0f))
+            joint(elL, true); joint(elR, true)
         }
 
         ExerciseAnimType.TRICEP_DIP -> {
-            val boxW = unit * 0.44f
-            val boxY = floorY - unit * 0.48f
-            drawRect(equipColor, Offset(cx - unit * 0.72f, boxY), Size(boxW, unit * 0.48f))
-            val drop = phase * unit * 0.34f
-            val hand = Offset(cx - unit * 0.36f, boxY)
-            val shoulder = Offset(cx - unit * 0.18f, boxY - unit * 0.46f + drop)
-            val elbow = Offset(cx - unit * 0.42f, boxY - unit * 0.22f + drop * 0.6f)
-            val hip = Offset(cx - unit * 0.02f, boxY - unit * 0.06f + drop)
-            val knee = Offset(cx + unit * 0.38f, boxY + unit * 0.04f + drop * 0.4f)
-            val foot = Offset(cx + unit * 0.64f, floorY)
+            val boxY = 0.50f
+            seg(Vec3(-0.32f, boxY, -0.46f), Vec3(0.32f, boxY, -0.46f), equipColor, baseBodyW * 1.1f)
+            seg(Vec3(-0.28f, boxY, -0.46f), Vec3(-0.28f, 0f, -0.46f), equipColor, baseLimbW)
+            seg(Vec3(0.28f, boxY, -0.46f), Vec3(0.28f, 0f, -0.46f), equipColor, baseLimbW)
 
-            limb(foot, knee, dimLimb)
-            limb(knee, hip, dimLimb)
-            limb(hip, shoulder, bodyColor, bodyStroke)
-            limb(shoulder, elbow, accent)
-            limb(elbow, hand, accent)
-            drawHead(Offset(shoulder.x + unit * 0.04f, shoulder.y - headRadius * 1.35f))
-            joint(elbow, true)
+            val drop = phase * 0.32f
+            val shY = boxY + 0.44f - drop
+            val hipY = boxY + 0.04f - drop
+            seg(Vec3(-0.16f, 0.02f, 0.58f), Vec3(-hipW, hipY, 0.04f), dimLimb)
+            seg(Vec3(0.16f, 0.02f, 0.58f), Vec3(hipW, hipY, 0.04f), dimLimb)
+            seg(Vec3(0f, hipY, 0.04f), Vec3(0f, shY, -0.14f), bodyColor, baseBodyW)
+            val handL = Vec3(-0.26f, boxY, -0.38f)
+            val handR = Vec3(0.26f, boxY, -0.38f)
+            val elL = Vec3(-0.30f, lerp(boxY + 0.24f, boxY + 0.06f, phase), -0.44f)
+            val elR = Vec3(0.30f, elL.y, -0.44f)
+            seg(Vec3(-shW, shY, -0.14f), elL, accent); seg(elL, handL, accent)
+            seg(Vec3(shW, shY, -0.14f), elR, accent); seg(elR, handR, accent)
+            head(Vec3(0f, shY + 0.22f, -0.12f))
+            joint(elL, true); joint(elR, true)
         }
 
         ExerciseAnimType.PLANK -> {
-            val breathe = sin(cycle * 2f * PI.toFloat()) * 4f
-            val foot = Offset(cx - unit * 0.86f, floorY - 6f)
-            val elbow = Offset(cx + unit * 0.56f, floorY - 6f)
-            val hand = Offset(cx + unit * 0.78f, floorY - 6f)
-            val hip = Offset(cx - unit * 0.16f, floorY - unit * 0.44f + breathe)
-            val shoulder = Offset(cx + unit * 0.52f, floorY - unit * 0.52f + breathe)
-
-            limb(foot, hip, bodyColor)
-            limb(hip, shoulder, accent, bodyStroke)
-            limb(shoulder, elbow, accent)
-            limb(elbow, hand, bodyColor)
-            drawHead(Offset(shoulder.x + unit * 0.22f, shoulder.y - unit * 0.06f))
-            joint(hip, true)
-            joint(shoulder, true)
+            val breathe = sin(cycle * 2f * PI.toFloat()) * 0.03f
+            val shY = 0.50f + breathe
+            val hipY = 0.44f + breathe
+            seg(Vec3(-0.15f, 0.04f, -0.82f), Vec3(-hipW, hipY, -0.16f), bodyColor)
+            seg(Vec3(0.15f, 0.04f, -0.82f), Vec3(hipW, hipY, -0.16f), bodyColor)
+            seg(Vec3(0f, hipY, -0.16f), Vec3(0f, shY, 0.46f), accent, baseBodyW)
+            seg(Vec3(-shW, shY, 0.46f), Vec3(-shW, 0.04f, 0.48f), accent)
+            seg(Vec3(shW, shY, 0.46f), Vec3(shW, 0.04f, 0.48f), accent)
+            seg(Vec3(-shW, 0.04f, 0.48f), Vec3(-shW, 0.04f, 0.72f), bodyColor)
+            seg(Vec3(shW, 0.04f, 0.48f), Vec3(shW, 0.04f, 0.72f), bodyColor)
+            head(Vec3(0f, shY + 0.06f, 0.72f))
+            joint(Vec3(0f, hipY, -0.16f), true); joint(Vec3(0f, shY, 0.46f), true)
         }
 
         ExerciseAnimType.HANGING_KNEE_RAISE -> {
-            val barY = h * 0.12f
-            drawLine(equipColor, Offset(w * 0.28f, barY), Offset(w * 0.72f, barY), strokeWidth = 7f, cap = StrokeCap.Round)
-            val hand = Offset(cx, barY + 4f)
-            val shoulder = Offset(cx, barY + unit * 0.52f)
-            val hip = Offset(cx, shoulder.y + unit * 0.58f)
-            val knee = lerpPt(Offset(cx + unit * 0.04f, hip.y + unit * 0.42f), Offset(cx + unit * 0.44f, hip.y - unit * 0.18f), phase)
-            val foot = lerpPt(Offset(cx - unit * 0.04f, knee.y + unit * 0.36f), Offset(cx + unit * 0.34f, knee.y + unit * 0.24f), phase)
+            val barY = 1.90f
+            seg(Vec3(-0.62f, barY, 0f), Vec3(0.62f, barY, 0f), equipColor, baseLimbW * 0.8f)
+            seg(Vec3(-0.62f, barY, 0f), Vec3(-0.62f, 0f, 0f), equipColor, baseLimbW * 0.6f)
+            seg(Vec3(0.62f, barY, 0f), Vec3(0.62f, 0f, 0f), equipColor, baseLimbW * 0.6f)
 
-            limb(hand, shoulder, bodyColor)
-            limb(shoulder, hip, accent, bodyStroke)
-            limb(hip, knee, accent)
-            limb(knee, foot, bodyColor)
-            drawHead(Offset(cx + 8f, shoulder.y - headRadius * 0.6f))
-            joint(hip, true)
+            seg(Vec3(-0.26f, barY, 0f), Vec3(-shW, 1.38f, 0f), bodyColor)
+            seg(Vec3(0.26f, barY, 0f), Vec3(shW, 1.38f, 0f), bodyColor)
+            seg(Vec3(0f, 1.38f, 0f), Vec3(0f, 0.82f, 0f), accent, baseBodyW)
+            val kY = lerp(0.42f, 1.02f, phase)
+            val kZ = lerp(0.02f, 0.42f, phase)
+            seg(Vec3(-hipW, 0.82f, 0f), Vec3(-hipW, kY, kZ), accent)
+            seg(Vec3(hipW, 0.82f, 0f), Vec3(hipW, kY, kZ), accent)
+            seg(Vec3(-hipW, kY, kZ), Vec3(-hipW, kY - 0.34f, lerp(0f, 0.28f, phase)), bodyColor)
+            seg(Vec3(hipW, kY, kZ), Vec3(hipW, kY - 0.34f, lerp(0f, 0.28f, phase)), bodyColor)
+            head(Vec3(0f, 1.60f, 0f))
+            joint(Vec3(0f, 0.82f, 0f), true)
         }
 
         ExerciseAnimType.GLUTE_BRIDGE -> {
-            val foot = Offset(cx + unit * 0.56f, floorY - 4f)
-            val knee = Offset(cx + unit * 0.36f, floorY - unit * 0.56f)
-            val shoulder = Offset(cx - unit * 0.58f, floorY - 8f)
-            val hip = lerpPt(Offset(cx - unit * 0.04f, floorY - 10f), Offset(cx - unit * 0.02f, floorY - unit * 0.54f), phase)
-
-            limb(foot, knee, bodyColor)
-            limb(knee, hip, accent)
-            limb(hip, shoulder, accent, bodyStroke)
-            drawHead(Offset(shoulder.x - unit * 0.22f, floorY - headRadius * 0.9f))
-            joint(hip, true)
+            val hipY = lerp(0.08f, 0.56f, phase)
+            seg(Vec3(-0.18f, 0.02f, 0.52f), Vec3(-0.18f, 0.52f, 0.32f), bodyColor)
+            seg(Vec3(0.18f, 0.02f, 0.52f), Vec3(0.18f, 0.52f, 0.32f), bodyColor)
+            seg(Vec3(-0.18f, 0.52f, 0.32f), Vec3(-hipW, hipY, -0.04f), accent)
+            seg(Vec3(0.18f, 0.52f, 0.32f), Vec3(hipW, hipY, -0.04f), accent)
+            seg(Vec3(0f, hipY, -0.04f), Vec3(0f, 0.10f, -0.56f), accent, baseBodyW)
+            head(Vec3(0f, 0.14f, -0.78f))
+            joint(Vec3(0f, hipY, -0.04f), true)
         }
 
         ExerciseAnimType.MOUNTAIN_CLIMBER -> {
-            val hand = Offset(cx + unit * 0.56f, floorY - 4f)
-            val shoulder = Offset(cx + unit * 0.52f, floorY - unit * 0.62f)
-            val hip = Offset(cx - unit * 0.18f, floorY - unit * 0.50f)
-            val kneeA = lerpPt(Offset(cx - unit * 0.42f, floorY - unit * 0.26f), Offset(cx + unit * 0.18f, floorY - unit * 0.28f), phase)
-            val footA = lerpPt(Offset(cx - unit * 0.82f, floorY - 4f), Offset(cx + unit * 0.06f, floorY - unit * 0.08f), phase)
-            val kneeB = lerpPt(Offset(cx + unit * 0.18f, floorY - unit * 0.28f), Offset(cx - unit * 0.42f, floorY - unit * 0.26f), phase)
-            val footB = lerpPt(Offset(cx + unit * 0.06f, floorY - unit * 0.08f), Offset(cx - unit * 0.82f, floorY - 4f), phase)
+            val shY = 0.62f
+            val hipY = 0.52f
+            val kAZ = lerp(-0.40f, 0.22f, phase)
+            val kBZ = lerp(0.22f, -0.40f, phase)
+            val fAZ = lerp(-0.80f, 0.06f, phase)
+            val fBZ = lerp(0.06f, -0.80f, phase)
 
-            limb(hip, kneeB, dimLimb)
-            limb(kneeB, footB, dimLimb)
-            limb(hip, shoulder, bodyColor, bodyStroke)
-            limb(shoulder, hand, bodyColor)
-            limb(hip, kneeA, accent)
-            limb(kneeA, footA, accent)
-            drawHead(Offset(shoulder.x + unit * 0.20f, shoulder.y - unit * 0.06f))
-            joint(kneeA, true)
+            seg(Vec3(-shW, shY, 0.48f), Vec3(-shW, 0.02f, 0.50f), bodyColor)
+            seg(Vec3(shW, shY, 0.48f), Vec3(shW, 0.02f, 0.50f), bodyColor)
+            seg(Vec3(0f, hipY, -0.18f), Vec3(0f, shY, 0.48f), bodyColor, baseBodyW)
+            seg(Vec3(-hipW, hipY, -0.18f), Vec3(-hipW, 0.28f, kAZ), accent)
+            seg(Vec3(-hipW, 0.28f, kAZ), Vec3(-hipW, 0.04f, fAZ), accent)
+            seg(Vec3(hipW, hipY, -0.18f), Vec3(hipW, 0.28f, kBZ), dimLimb)
+            seg(Vec3(hipW, 0.28f, kBZ), Vec3(hipW, 0.04f, fBZ), dimLimb)
+            head(Vec3(0f, shY + 0.06f, 0.72f))
+            joint(Vec3(-hipW, 0.28f, kAZ), true)
         }
 
         ExerciseAnimType.BURPEE -> {
-            // Smooth 2-stage transition from standing jump to floor plank
-            val hip = lerpPt(Offset(cx, floorY - unit * 1.15f), Offset(cx - unit * 0.18f, floorY - unit * 0.34f), phase)
-            val shoulder = lerpPt(Offset(cx, floorY - unit * 1.66f), Offset(cx + unit * 0.48f, floorY - unit * 0.42f), phase)
-            val foot = lerpPt(Offset(cx, floorY - unit * 0.28f), Offset(cx - unit * 0.82f, floorY - 4f), phase)
-            val hand = lerpPt(Offset(cx, shoulder.y - unit * 0.56f), Offset(cx + unit * 0.54f, floorY - 4f), phase)
-
-            limb(foot, hip, accent)
-            limb(hip, shoulder, accent, bodyStroke)
-            limb(shoulder, hand, bodyColor)
-            drawHead(Offset(shoulder.x + lerp(0f, unit * 0.20f, phase), shoulder.y - lerp(headRadius * 1.3f, 6f, phase)))
+            val hip = lerp3(Vec3(0f, 1.06f, 0f), Vec3(0f, 0.38f, -0.18f), phase)
+            val sh = lerp3(Vec3(0f, 1.66f, 0f), Vec3(0f, 0.44f, 0.48f), phase)
+            val footZ = lerp(0f, -0.80f, phase)
+            val footY = lerp(0.24f, 0.04f, phase)
+            val handY = lerp(sh.y + 0.52f, 0.02f, phase)
+            val handZ = lerp(0f, 0.52f, phase)
+            seg(Vec3(-0.18f, footY, footZ), Vec3(-hipW, hip.y, hip.z), accent)
+            seg(Vec3(0.18f, footY, footZ), Vec3(hipW, hip.y, hip.z), accent)
+            seg(hip, sh, accent, baseBodyW)
+            seg(Vec3(-shW, sh.y, sh.z), Vec3(-shW, handY, handZ), bodyColor)
+            seg(Vec3(shW, sh.y, sh.z), Vec3(shW, handY, handZ), bodyColor)
+            head(Vec3(0f, sh.y + lerp(0.22f, 0.08f, phase), sh.z + lerp(0f, 0.20f, phase)))
             joint(hip, true)
         }
 
         ExerciseAnimType.HIP_FLEXOR_STRETCH -> {
-            val glide = phase * unit * 0.14f
-            val backKnee = Offset(cx - unit * 0.32f, floorY - 6f)
-            val backFoot = Offset(cx - unit * 0.72f, floorY - 6f)
-            val frontFoot = Offset(cx + unit * 0.52f, floorY - 4f)
-            val hip = Offset(cx - unit * 0.10f + glide, floorY - unit * 0.56f)
-            val frontKnee = Offset(cx + unit * 0.44f + glide * 0.4f, floorY - unit * 0.52f)
-            val shoulder = Offset(hip.x + unit * 0.04f, hip.y - unit * 0.56f)
-
-            limb(backFoot, backKnee, dimLimb)
-            limb(backKnee, hip, accent)
-            limb(frontFoot, frontKnee, bodyColor)
-            limb(frontKnee, hip, bodyColor)
-            limb(hip, shoulder, bodyColor, bodyStroke)
-            drawHead(Offset(shoulder.x + 2f, shoulder.y - headRadius * 1.35f))
-            joint(hip, true)
+            val g = phase * 0.14f
+            seg(Vec3(-0.16f, 0.04f, -0.68f), Vec3(-0.16f, 0.04f, -0.32f), dimLimb)
+            seg(Vec3(-0.16f, 0.04f, -0.32f), Vec3(-hipW, 0.56f, -0.06f + g), accent)
+            seg(Vec3(0.16f, 0.02f, 0.50f), Vec3(0.16f, 0.52f, 0.40f + g * 0.4f), bodyColor)
+            seg(Vec3(0.16f, 0.52f, 0.40f + g * 0.4f), Vec3(hipW, 0.56f, -0.06f + g), bodyColor)
+            seg(Vec3(0f, 0.56f, -0.06f + g), Vec3(0f, 1.14f, g), bodyColor, baseBodyW)
+            head(Vec3(0f, 1.36f, g))
+            joint(Vec3(0f, 0.56f, -0.06f + g), true)
         }
 
         ExerciseAnimType.CAT_COW -> {
-            val knee = Offset(cx - unit * 0.40f, floorY - 6f)
-            val hand = Offset(cx + unit * 0.44f, floorY - 6f)
-            val hip = Offset(cx - unit * 0.38f, floorY - unit * 0.56f)
-            val shoulder = Offset(cx + unit * 0.42f, floorY - unit * 0.58f)
-            val midSpine = Offset(cx + unit * 0.02f, floorY - unit * 0.56f + lerp(unit * 0.22f, -unit * 0.28f, phase))
-
-            val spinePath = Path().apply {
-                moveTo(hip.x, hip.y)
-                quadraticTo(midSpine.x, midSpine.y, shoulder.x, shoulder.y)
-            }
-            limb(knee, hip, bodyColor)
-            limb(hand, shoulder, bodyColor)
-            drawPath(spinePath, accent, style = Stroke(width = bodyStroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            drawHead(Offset(shoulder.x + unit * 0.20f, shoulder.y + lerp(-unit * 0.12f, unit * 0.14f, phase)))
-            joint(midSpine, true)
+            val midY = lerp(0.38f, 0.88f, phase)
+            val hip = Vec3(0f, 0.56f, -0.38f)
+            val mid = Vec3(0f, midY, 0.02f)
+            val sh = Vec3(0f, 0.58f, 0.42f)
+            seg(Vec3(-0.16f, 0.04f, -0.40f), Vec3(-0.16f, 0.56f, -0.38f), bodyColor)
+            seg(Vec3(0.16f, 0.04f, -0.40f), Vec3(0.16f, 0.56f, -0.38f), bodyColor)
+            seg(Vec3(-0.20f, 0.04f, 0.44f), Vec3(-0.20f, 0.58f, 0.42f), bodyColor)
+            seg(Vec3(0.20f, 0.04f, 0.44f), Vec3(0.20f, 0.58f, 0.42f), bodyColor)
+            seg(hip, mid, accent, baseBodyW)
+            seg(mid, sh, accent, baseBodyW)
+            head(Vec3(0f, lerp(0.72f, 0.44f, phase), 0.64f))
+            joint(mid, true)
         }
 
         ExerciseAnimType.FARMERS_CARRY -> {
-            val swing = sin(cycle * 2f * PI.toFloat()) * unit * 0.26f
-            val hip = Offset(cx, floorY - unit * 0.88f)
-            val shoulder = Offset(cx, floorY - unit * 1.44f)
-            val footA = Offset(cx + swing, floorY)
-            val footB = Offset(cx - swing, floorY)
-            val hand = Offset(cx + unit * 0.06f, floorY - unit * 0.72f)
+            val swing = sin(cycle * 2f * PI.toFloat()) * 0.24f
+            seg(Vec3(-0.18f, 0.02f, swing), Vec3(-hipW, 0.88f, 0f), bodyColor)
+            seg(Vec3(0.18f, 0.02f, -swing), Vec3(hipW, 0.88f, 0f), dimLimb)
+            seg(Vec3(0f, 0.88f, 0f), Vec3(0f, 1.44f, 0f), accent, baseBodyW)
+            seg(Vec3(-shW, 1.44f, 0f), Vec3(-shW - 0.10f, 0.72f, -swing * 0.35f), bodyColor)
+            seg(Vec3(shW, 1.44f, 0f), Vec3(shW + 0.10f, 0.72f, swing * 0.35f), bodyColor)
+            dumbbell(Vec3(-shW - 0.10f, 0.72f, -swing * 0.35f), 0.09f)
+            dumbbell(Vec3(shW + 0.10f, 0.72f, swing * 0.35f), 0.09f)
+            head(Vec3(0f, 1.66f, 0f))
+            joint(Vec3(0f, 1.44f, 0f), true)
+        }
+    }
 
-            limb(footB, hip, dimLimb)
-            limb(footA, hip, bodyColor)
-            limb(hip, shoulder, accent, bodyStroke)
-            limb(shoulder, hand, bodyColor)
-            drawHead(Offset(cx, shoulder.y - headRadius * 1.35f))
-            drawDumbbell(hand, unit * 0.12f)
-            joint(shoulder, true)
+    // Painter's algorithm: farthest depth drawn first so closer limbs naturally overlap farther ones
+    drawList.sortByDescending { it.depth }
+
+    for (item in drawList) {
+        when (item) {
+            is LineItem -> drawLine(
+                color = item.color,
+                start = item.a,
+                end = item.b,
+                strokeWidth = item.width,
+                cap = StrokeCap.Round,
+                pathEffect = if (item.dashed) PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) else null
+            )
+            is CircleItem -> if (item.strokeWidth > 0f) {
+                drawCircle(item.color, radius = item.radius, center = item.center, style = Stroke(width = item.strokeWidth))
+            } else {
+                drawCircle(item.color, radius = item.radius, center = item.center)
+            }
+            is RingItem -> {
+                drawCircle(item.color.copy(alpha = 0.25f * glow), radius = item.glowRadius, center = item.center)
+                drawCircle(item.color, radius = item.radius, center = item.center)
+            }
         }
     }
 }
