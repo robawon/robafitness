@@ -651,15 +651,19 @@ class RobaViewModel(
             .sortedWith(compareBy({ it.createdAt?.seconds ?: 0L }, { it.createdAt?.nanoseconds ?: 0 }))
 
     fun sendCoachMessage(text: String) {
-        sendCoachMessageInternal(text = text, saveUserMessage = true)
+        sendCoachMessageInternal(text = text, saveUserMessage = true, forceRefreshAppCheck = false)
     }
 
     fun retryLastCoachMessage() {
         val last = _lastFailedCoachMessage.value ?: return
-        sendCoachMessageInternal(text = last, saveUserMessage = false)
+        sendCoachMessageInternal(text = last, saveUserMessage = false, forceRefreshAppCheck = true)
     }
 
-    private fun sendCoachMessageInternal(text: String, saveUserMessage: Boolean) {
+    private fun sendCoachMessageInternal(
+        text: String,
+        saveUserMessage: Boolean,
+        forceRefreshAppCheck: Boolean
+    ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || _aiCoachLoading.value) return
         val sessionId = _activeCoachSessionId.value
@@ -671,6 +675,16 @@ class RobaViewModel(
 
         viewModelScope.launch {
             try {
+                if (forceRefreshAppCheck) {
+                    val refreshErr = com.example.core.forceRefreshAppCheckToken()
+                    if (refreshErr != null) {
+                        val diag = com.example.core.appCheckDiagnosticSummary()
+                        _aiStreamingReply.value = null
+                        _lastFailedCoachMessage.value = trimmed
+                        _aiError.value = "App Check token refresh failed: $refreshErr [$diag]"
+                        return@launch
+                    }
+                }
                 if (saveUserMessage) {
                     repository.addAiMessage("USER", trimmed, sessionId)
                 }

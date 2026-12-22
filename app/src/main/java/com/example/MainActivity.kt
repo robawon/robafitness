@@ -1,11 +1,16 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +59,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,6 +116,21 @@ class MainActivity : ComponentActivity() {
             val affordableMode by prefs.affordableModeEnabled.collectAsStateWithLifecycle(initialValue = true)
             val localSession by prefs.localSession.collectAsStateWithLifecycle(initialValue = LocalSession())
             val scope = rememberCoroutineScope()
+            val ctx = LocalContext.current
+            var cameraPrompted by rememberSaveable { mutableStateOf(false) }
+            val cameraPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { /* App continues smoothly whether camera access is granted or denied */ }
+
+            LaunchedEffect(Unit) {
+                if (!cameraPrompted &&
+                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    cameraPrompted = true
+                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                }
+            }
 
             RobaFitnessTheme(darkTheme = darkTheme) {
                 RobaAppRoot(

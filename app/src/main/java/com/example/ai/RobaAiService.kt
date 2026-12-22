@@ -218,8 +218,16 @@ class RobaAiService {
         val lower = msg.lowercase()
         val shortDetail = msg.replace('\n', ' ').trim().take(180)
         return when {
-            "app check" in lower || "attestation" in lower || "403" in lower ->
-                "HTTP 403: Firebase AI / App Check rejected this request. If running outside the preview emulator, register your Logcat App Check debug token in Firebase Console. Detail: $shortDetail"
+            "app check" in lower || "attestation" in lower || "403" in lower -> {
+                val diag = com.example.core.appCheckDiagnosticSummary()
+                val source = com.example.core.appCheckTokenSource()
+                val hint = if (source == "auto-generated" || source == "persisted") {
+                    "No launch debug token was passed, so the device is using an unregistered local debug UUID. Inside AI Studio, restart/reload the preview emulator; in Android Studio, register the DebugAppCheckProvider token from Logcat under Firebase Console → App Check → Apps → Manage debug tokens."
+                } else {
+                    "Firebase rejected the App Check token. Try restarting/reloading the preview emulator or verifying the debug token in Firebase Console → App Check."
+                }
+                "HTTP 403: $hint Detail: $shortDetail [$diag]"
+            }
             "429" in lower || "quota" in lower || "resource exhausted" in lower || "resource_exhausted" in lower ->
                 "AI coach is temporarily busy (rate limit). Please wait a moment and tap Retry."
             "unable to resolve host" in lower || "network" in lower || "failed to connect" in lower || "unknownhost" in lower ->
