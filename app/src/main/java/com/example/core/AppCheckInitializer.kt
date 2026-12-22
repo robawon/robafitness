@@ -140,3 +140,22 @@ suspend fun forceRefreshAppCheckToken(): String? = try {
     e.localizedMessage?.replace('\n', ' ')?.trim()?.take(180)
         ?: e.javaClass.simpleName
 }
+
+/**
+ * Returns this device's own debug UUID ONLY in debug builds when no launch Intent token
+ * was supplied, so developers testing on a physical device can register it in Firebase Console
+ * without hunting through Logcat. Never returns a release key or injected Intent token.
+ */
+fun getLocalDebugTokenForRegistration(context: Context): String? {
+    if (!BuildConfig.DEBUG || lastTokenSource == "intent") return null
+    return try {
+        val persistenceKey = FirebaseApp.getInstance().persistenceKey
+        val prefs = context.getSharedPreferences(
+            "$DEBUG_STORE_PREFIX$persistenceKey",
+            Context.MODE_PRIVATE
+        )
+        prefs.getString(DEBUG_SECRET_KEY, null)?.takeIf { it.isNotBlank() }
+    } catch (_: Exception) {
+        null
+    }
+}

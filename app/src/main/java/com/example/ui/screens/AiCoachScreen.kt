@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,11 +24,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
@@ -54,11 +60,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.getLocalDebugTokenForRegistration
 import com.example.data.AiChatSession
 import com.example.data.AiMessage
 import com.example.ui.components.EstimateBanner
@@ -84,8 +93,10 @@ fun AiCoachScreen(
     onClearChat: () -> Unit = {},
     onDismissError: () -> Unit
 ) {
+    val context = LocalContext.current
     var input by remember { mutableStateOf("") }
     var showHistorySheet by remember { mutableStateOf(false) }
+    var tokenCopied by remember { mutableStateOf(false) }
 
     val sortedAll = remember(messages) {
         messages.sortedWith(compareBy({ it.createdAt?.seconds ?: 0L }, { it.createdAt?.nanoseconds ?: 0 }))
@@ -167,7 +178,7 @@ fun AiCoachScreen(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (activeSessionTitle == null) "Fresh session • auto-saved to history" else "${activeMessages.size} messages in history",
+                    text = if (activeSessionTitle == null) "Fresh session • auto-saved to history" else "${activeMessages.size} ${if (activeMessages.size == 1) "message" else "messages"} in history",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
@@ -232,6 +243,14 @@ fun AiCoachScreen(
         }
 
         if (errorMessage != null) {
+            val isAppCheckError = remember(errorMessage) {
+                val lower = errorMessage.lowercase()
+                "app check" in lower || "attestation" in lower || "403" in lower
+            }
+            val localDebugToken = remember(errorMessage, isAppCheckError) {
+                if (isAppCheckError) getLocalDebugTokenForRegistration(context) else null
+            }
+
             Surface(
                 color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
                 shape = MaterialTheme.shapes.small,
@@ -249,13 +268,64 @@ fun AiCoachScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
+                    if (localDebugToken != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "To activate AI Coach on this phone, register this device's debug token in Firebase Console → App Check → Apps → com.aistudio.robafitness.rbtfvn → Manage debug tokens, then tap Retry:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SelectionContainer(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = localDebugToken,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("App Check debug token", localDebugToken))
+                                        tokenCopied = true
+                                    },
+                                    modifier = Modifier.testTag("copy_debug_token_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = if (tokenCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (tokenCopied) "Copied" else "Copy")
+                                }
+                            }
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
                         if (canRetry) {
                             TextButton(
-                                onClick = onRetryLastMessage,
+                                onClick = {
+                                    tokenCopied = false
+                                    onRetryLastMessage()
+                                },
                                 enabled = !isLoading,
                                 modifier = Modifier.testTag("coach_retry_btn")
                             ) {
@@ -268,7 +338,10 @@ fun AiCoachScreen(
                                 Text("Retry")
                             }
                         }
-                        TextButton(onClick = onDismissError) { Text("Dismiss") }
+                        TextButton(onClick = {
+                            tokenCopied = false
+                            onDismissError()
+                        }) { Text("Dismiss") }
                     }
                 }
             }
